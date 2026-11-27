@@ -49,7 +49,7 @@
   <label><input type="checkbox" id="hidebowl"> hide bowl</label>
   <div class="lbl">T5 · DA3 mesh (photos on measured depth)</div>
   <div class="row" id="meshes">
-    <button data-mesh="">Off</button><button data-mesh="car">Car cameras</button><button data-mesh="all">+ context shots</button>
+    <button data-mesh="">Off</button><button data-mesh="tex">Textured (full-res)</button><button data-mesh="car">Vertex colours</button><button data-mesh="all">+ context shots</button>
   </div>
 </div>
 <div id="help">drag: orbit · right-drag / two fingers: pan · scroll: zoom</div>
@@ -244,6 +244,69 @@ async function showCloud(name) {
   cloud = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.04, vertexColors: true }));
   scene.add(cloud);
 }
+// ---------- T5 textured: full-res photos blended by facing angle, with depth-map visibility ----------
+let texMat = null;
+async function buildTexMat() {
+  const meta = await (await fetch("da3tex.json")).json();
+  const N = meta.cams.length, W = 1600, H = 1200, n = meta.n;
+  const imgs = await Promise.all(meta.cams.map((c) => new Promise((r) => { const im = new Image(); im.onload = () => r(im); im.src = c.img; })));
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const cx = cv.getContext("2d", { willReadFrequently: true });
+  const data = new Uint8Array(W * H * 4 * N);
+  imgs.forEach((im, i) => { cx.drawImage(im, 0, 0, W, H); data.set(cx.getImageData(0, 0, W, H).data, i * W * H * 4); });
+  const photos = new THREE.DataArrayTexture(data, W, H, N);
+  photos.minFilter = photos.magFilter = THREE.LinearFilter; photos.needsUpdate = true;
+  const dep = new Float32Array(await (await fetch("da3tex.bin")).arrayBuffer());
+  const depthTex = new THREE.DataArrayTexture(dep, n, n, N);
+  depthTex.format = THREE.RedFormat; depthTex.type = THREE.FloatType;
+  depthTex.minFilter = depthTex.magFilter = THREE.NearestFilter; depthTex.needsUpdate = true;
+  const u = { photos: { value: photos }, depthTex: { value: depthTex }, camR: { value: [] }, camC: { value: [] },
+              camF: { value: [] }, camCc: { value: [] }, camCrop: { value: [] }, dashIdx: { value: -1 } };
+  meta.cams.forEach((c, i) => {
+    const R = c.R; u.camR.value[i] = new THREE.Matrix3().set(R[0][0], R[0][1], R[0][2], R[1][0], R[1][1], R[1][2], R[2][0], R[2][1], R[2][2]);
+    u.camC.value[i] = new THREE.Vector3(...c.C); u.camF.value[i] = new THREE.Vector2(...c.f);
+    u.camCc.value[i] = new THREE.Vector2(...c.c); u.camCrop.value[i] = new THREE.Vector4(...c.crop);
+    if (c.key === "dash") u.dashIdx.value = i;
+  });
+  return new THREE.ShaderMaterial({
+    uniforms: u, side: THREE.DoubleSide,
+    vertexShader: `out vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `
+      precision highp float; precision highp sampler2DArray;
+      #define NC ${N}
+      uniform sampler2DArray photos; uniform sampler2DArray depthTex;
+      uniform mat3 camR[NC]; uniform vec3 camC[NC]; uniform vec2 camF[NC]; uniform vec2 camCc[NC]; uniform vec4 camCrop[NC];
+      uniform int dashIdx;
+      in vec3 vW;
+      out vec4 outColor;
+      void main(){
+        vec3 nrm = normalize(cross(dFdx(vW), dFdy(vW)));
+        vec3 acc = vec3(0.); float ws = 0.;
+        for (int i = 0; i < NC; i++) {
+          vec3 pc = camR[i] * (vW - camC[i]);
+          if (pc.z < 0.05) continue;
+          vec2 uv = camCc[i] + camF[i] * pc.xy / pc.z;
+          if (any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) continue;
+          if (i == dashIdx && uv.y > 0.62) continue;
+          vec3 c = texture(photos, vec3(uv, float(i))).rgb;
+          if (c.r > 0.35 && c.r > 1.6 * c.g && c.r > 1.6 * c.b) continue;            // own red paint
+          vec4 cr = camCrop[i]; float vis = 0.25;                                     // outside DA3's crop: unknown
+          if (uv.x > cr.x && uv.x < cr.z && uv.y > cr.y && uv.y < cr.w) {
+            float dz = texture(depthTex, vec3((uv - cr.xy) / (cr.zw - cr.xy), float(i))).r;
+            vis = pc.z < dz * 1.06 + 0.10 ? 1. : 0.;                                  // hidden behind something nearer
+          }
+          float facing = abs(dot(nrm, normalize(camC[i] - vW)));
+          float edge = clamp(1.25 - length((uv - 0.5) * 2.), 0., 1.);
+          float w = vis * facing * facing * edge * edge / (pc.z * pc.z);           // closer, more head-on views win
+          acc += c * w; ws += w;
+        }
+        if (ws < 1e-8) discard;
+        outColor = vec4(acc / ws, 1.);
+      }`,
+    glslVersion: THREE.GLSL3,
+  });
+}
+
 // ---------- T5 depth mesh: one surface per photo, cut at depth jumps ----------
 let meshes = null;
 async function showMesh(mode) {
@@ -253,19 +316,25 @@ async function showMesh(mode) {
     const buf = await (await fetch("da3mesh.bin")).arrayBuffer();
     const pos = new Float32Array(buf, 0, meta.nv * 3);
     const idx = new Uint32Array(buf, meta.nv * 12, meta.ni);
-    const col = new Uint8Array(buf, meta.nv * 12 + meta.ni * 4, meta.nv * 3);
+    const col8 = new Uint8Array(buf, meta.nv * 12 + meta.ni * 4, meta.nv * 3);
+    const col = new Float32Array(col8.length); for (let i = 0; i < col8.length; i++) col[i] = Math.pow(col8[i] / 255, 2.2);
     const split = meta.parts.find((p) => p.name.startsWith("15-ft")).first;
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const make = (a, b) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      g.setAttribute("color", new THREE.BufferAttribute(col, 3, true));
+      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
       g.setIndex(new THREE.BufferAttribute(idx.slice(a, b), 1));
       const m = new THREE.Mesh(g, mat); scene.add(m); return m;
     };
     meshes = { car: make(0, split), ctx: make(split, meta.ni) };
   }
-  if (meshes) { meshes.car.visible = !!mode; meshes.ctx.visible = mode === "all"; }
+  if (mode === "tex" && !texMat) texMat = await buildTexMat();
+  if (meshes) {
+    meshes.car.visible = !!mode; meshes.ctx.visible = mode === "all";
+    if (!meshes.vcol) meshes.vcol = meshes.car.material;
+    meshes.car.material = mode === "tex" ? texMat : meshes.vcol;
+  }
   if (mode) { document.getElementById("hidebowl").checked = true; bowl.visible = outer.visible = sky.visible = false; showCloud(""); }
 }
 document.getElementById("meshes").onclick = (e) => e.target.dataset.mesh !== undefined && showMesh(e.target.dataset.mesh);

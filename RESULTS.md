@@ -85,6 +85,13 @@ trees stand up as solid photo-textured surfaces with no bowl ghosting. Holes rem
 (under/behind the car, between views). Adding the hand-held context shots overlays their own surfaces
 (the SUV from 2 m away) on top — fine for mapping, wrong for a live view.
 
+**Textured mode** (`tests/t5/textured_export.py`, viewer "Textured (full-res)"; `vertex-vs-textured.jpg`):
+the same meshes coloured per pixel from the full-res photos, blended across cameras by facing angle and
+distance, with each camera's own DA3 depth map as an occlusion test (a camera can't paint a surface hidden
+behind something nearer). Removes the grey/blurry look (earlier: vertex colours from DA3's 378 px copy, and
+shown in the wrong colour space — fixed). Found: **DA3 centre-cropped every photo — only the middle 76 % of
+the width was reconstructed**; re-running uncropped needs the GPU.
+
 **Decisions:**
 - **Render path = per-camera depth meshes, not a bowl.** Live: small metric depth model per camera on the
   Surface GPU → grid mesh → texture with the same frame (cheap: ~36k triangles/camera at 189²).
