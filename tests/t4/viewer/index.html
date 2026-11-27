@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reality View — T4 bowl</title>
+<style>
+  :root { --bg: #0d0f12; --panel: rgba(18, 21, 26, 0.88); --line: #2a2f37; --text: #e9ecf1; --mute: #9aa3af; --accent: #ef5a24; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #panel { position: fixed; top: 12px; left: 12px; width: 270px; padding: 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(8px); }
+  #panel h1 { font-size: 15px; margin: 0 0 2px; }
+  #panel p { margin: 0 0 10px; color: var(--mute); font-size: 12px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--mute); margin-top: 10px; }
+  button { background: #222832; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  button[data-on="true"] { background: var(--accent); border-color: var(--accent); }
+  input[type=range] { width: 100%; }
+  label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  #help { position: fixed; bottom: 12px; left: 12px; color: var(--mute); font-size: 12px; background: var(--panel); padding: 6px 10px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>T4 bowl render</h1>
+  <p>Phone photos projected onto ground + wall. Red box = car.</p>
+  <div class="lbl">View</div>
+  <div class="row" id="views">
+    <button data-view="chase">Chase</button>
+    <button data-view="top">Top</button>
+    <button data-view="context">Your photo</button>
+    <button data-view="low">Low</button>
+  </div>
+  <div class="lbl">Cameras</div>
+  <div class="row" id="rigs"></div>
+  <div class="lbl">Wall</div>
+  <div class="row" id="walls">
+    <button data-wall="fixed">Fixed</button>
+    <button data-wall="azimuth">Per direction</button>
+  </div>
+  <label>radius <input type="range" id="radius" min="3" max="25" step="0.5" value="8"><span id="radiusv">8 m</span></label>
+  <label><input type="checkbox" id="frusta" checked> show phone positions</label>
+  <label><input type="checkbox" id="seams"> tint by camera</label>
+</div>
+<div id="help">drag: orbit · right-drag / two fingers: pan · scroll: zoom</div>
+
+<pre id="dbg" style="position:fixed;right:8px;top:8px;max-width:50vw;color:#f88;font-size:11px;white-space:pre-wrap"></pre>
+<script>addEventListener("error", (e) => (document.getElementById("dbg").textContent += "ERR " + e.message + "\n"));
+addEventListener("unhandledrejection", (e) => (document.getElementById("dbg").textContent += "REJ " + (e.reason && e.reason.message || e.reason) + "\n"));</script>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const MAXCAM = 9;
+const cfg = await (await fetch("rig.json")).json();
+const names = Object.keys(cfg.cams);
+
+// ---------- scene (z up: x forward, y left, like the rig) ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0f12);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 2000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+// ---------- photo cameras ----------
+function basis(yaw, pitch) {           // columns: right, down, forward (camera x, y, z)
+  const y = THREE.MathUtils.degToRad(yaw), p = THREE.MathUtils.degToRad(pitch);
+  const f = new THREE.Vector3(Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), Math.sin(p));
+  const r = new THREE.Vector3(Math.sin(y), -Math.cos(y), 0);
+  const d = new THREE.Vector3().crossVectors(f, r);
+  return { r, d, f };
+}
+const loader = new THREE.TextureLoader();
+const textures = await Promise.all(names.map((n) => loader.loadAsync(cfg.cams[n].img)));
+textures.forEach((t) => { t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; });
+
+const uniforms = {
+  tex: { value: [] }, camC: { value: [] }, camR: { value: [] }, camF: { value: [] }, camDash: { value: [] },
+  camOn: { value: [] }, tint: { value: 0 }, nCam: { value: names.length },
+};
+names.forEach((n, i) => {
+  const c = cfg.cams[n], b = basis(c.yaw, c.pitch);
+  uniforms.tex.value[i] = textures[i];
+  uniforms.camC.value[i] = new THREE.Vector3(...c.pos);
+  // mat3 with rows = basis vectors → world→camera rotation
+  uniforms.camR.value[i] = new THREE.Matrix3().set(b.r.x, b.r.y, b.r.z, b.d.x, b.d.y, b.d.z, b.f.x, b.f.y, b.f.z);
+  uniforms.camF.value[i] = new THREE.Vector2(c.fx, c.fy);
+  uniforms.camDash.value[i] = c.dash ? 1 : 0;
+  uniforms.camOn.value[i] = 1;
+});
+
+const makeProj = (side) => new THREE.ShaderMaterial({
+  uniforms, side,
+  vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `
+    precision highp float;
+    #define MAXCAM ${MAXCAM}
+    uniform sampler2D tex[MAXCAM]; uniform vec3 camC[MAXCAM]; uniform mat3 camR[MAXCAM];
+    uniform vec2 camF[MAXCAM]; uniform float camDash[MAXCAM]; uniform float camOn[MAXCAM];
+    uniform float tint; uniform int nCam;
+    varying vec3 vW;
+    vec3 hue(int i){ return 0.5 + 0.5*cos(6.2831*(float(i)/9. + vec3(0.,.33,.67))); }
+    void main(){
+      vec3 acc = vec3(0.); float ws = 0.;
+      ${Array.from({ length: MAXCAM }, (_, i) => `
+      if (${i} < nCam && camOn[${i}] > 0.5) {
+        vec3 pc = camR[${i}] * (vW - camC[${i}]);
+        if (pc.z > 0.05) {
+          vec2 uv = vec2(0.5 + camF[${i}].x * pc.x / pc.z, 0.5 + camF[${i}].y * pc.y / pc.z);
+          if (uv.x > 0. && uv.x < 1. && uv.y > 0. && uv.y < 1.) {
+            vec3 c = texture2D(tex[${i}], vec2(uv.x, 1. - uv.y)).rgb;
+            bool ego = (c.r > 0.35 && c.r > 1.6*c.g && c.r > 1.6*c.b) || (camDash[${i}] > 0.5 && uv.y > 0.62);
+            if (!ego) {
+              float rn = length((uv - 0.5) * 2.);
+              float w = pow(clamp(1.2 - rn, 0.02, 1.2), 3.); w *= w;
+              acc += (tint > 0.5 ? mix(c, hue(${i}), 0.45) : c) * w; ws += w;
+            }
+          }
+        }
+      }`).join("")}
+      gl_FragColor = ws > 1e-6 ? vec4(acc / ws, 1.) : vec4(0.11, 0.12, 0.14, 1.);
+    }`,
+});
+// Each surface is drawn only from the side facing the car (inside of the wall, top of the ground,
+// inside of the sky), so from outside the bowl you see through the near wall like a stage set.
+const projMat = makeProj(THREE.FrontSide), skyMat = makeProj(THREE.BackSide);
+
+// ---------- bowl mesh: ground disk, wall, outer ground, sky dome ----------
+let bowl;
+const state = { rig: "all", wall: "fixed", radius: 8 };
+function wallR(azDeg) {
+  if (state.wall === "fixed") return state.radius;
+  const a = ((azDeg % 360) + 360) % 360, W = cfg.wall;
+  for (let i = 0; i < W.length - 1; i++) if (a >= W[i][0] && a <= W[i + 1][0]) {
+    const t = (a - W[i][0]) / (W[i + 1][0] - W[i][0]); return W[i][1] + t * (W[i + 1][1] - W[i][1]);
+  }
+  return W[0][1];
+}
+function buildBowl() {
+  if (bowl) { scene.remove(bowl); bowl.geometry.dispose(); }
+  const A = 256, RG = 48, WH = 6, WS = 12, pos = [], idx = [];
+  const rings = [];                                  // each ring: array of A vertex indices
+  const ring = (fn) => { const s = pos.length / 3; for (let k = 0; k < A; k++) pos.push(...fn(k * 360 / A)); rings.push(s); };
+  for (let j = 1; j <= RG; j++) ring((az) => { const r = wallR(az) * (j / RG) ** 1.3, t = az * Math.PI / 180; return [r * Math.cos(t), r * Math.sin(t), 0]; });
+  for (let j = 1; j <= WS; j++) ring((az) => { const r = wallR(az), t = az * Math.PI / 180; return [r * Math.cos(t), r * Math.sin(t), WH * j / WS]; });
+  const center = pos.length / 3; pos.push(0, 0, 0);
+  for (let k = 0; k < A; k++) idx.push(center, rings[0] + k, rings[0] + (k + 1) % A);
+  for (let r = 0; r < rings.length - 1; r++) for (let k = 0; k < A; k++) {
+    const a = rings[r] + k, b = rings[r] + (k + 1) % A, c = rings[r + 1] + k, d = rings[r + 1] + (k + 1) % A;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  bowl = new THREE.Mesh(g, projMat); scene.add(bowl);
+}
+// outer ground (beyond the wall) and a sky dome, so far views aren't empty
+const outer = new THREE.Mesh(new THREE.RingGeometry(2.9, 60, 128, 4), projMat); scene.add(outer);
+outer.position.z = -0.02;
+const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 64, 32), skyMat); sky.rotation.x = Math.PI / 2; scene.add(sky);
+
+// ---------- the car: box placeholder (SN95 footprint) ----------
+const C = cfg.car, carGroup = new THREE.Group(); scene.add(carGroup);
+const paint = new THREE.MeshStandardMaterial({ color: 0xc8141a, roughness: 0.35, metalness: 0.2 });
+const body = new THREE.Mesh(new THREE.BoxGeometry(C.length, C.width, 0.78), paint);
+body.position.set((C.front + C.rear) / 2, 0, 0.17 + 0.39); carGroup.add(body);
+const glass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.4, 0.4), new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.1 }));
+glass.position.set(0.3, 0, 1.13); glass.rotation.y = -0.5; carGroup.add(glass);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(-5, 4, 10); scene.add(sun);
+
+// ---------- phone positions ----------
+const frusta = new THREE.Group(); scene.add(frusta);
+names.forEach((n) => {
+  const c = cfg.cams[n], b = basis(c.yaw, c.pitch), o = new THREE.Vector3(...c.pos);
+  const s = 0.5, hw = s * 0.5 / c.fx, hh = s * 0.5 / c.fy;
+  const corner = (x, y) => o.clone().addScaledVector(b.f, s).addScaledVector(b.r, x * hw).addScaledVector(b.d, y * hh);
+  const k = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+  const pts = [o, k[0], o, k[1], o, k[2], o, k[3], k[0], k[1], k[1], k[2], k[2], k[3], k[3], k[0]];
+  const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffd23f }));
+  line.userData.name = n; frusta.add(line);
+});
+
+// ---------- views & UI ----------
+const VIEWS = {
+  chase:   { pos: [-9.1, 0, 4.5], target: [0.5, 0, 0.4], fov: 70 },
+  top:     { pos: [0.01, 0, 22], target: [0, 0, 0], fov: 70 },
+  context: { pos: [C.rear - 10.9, -0.8, 1.6], target: [C.rear + 5, -0.6, 1.3], fov: 85 },
+  low:     { pos: [-6, 3.5, 1.4], target: [0, 0, 0.6], fov: 70 },
+};
+function setView(v) {
+  const p = VIEWS[v]; camera.position.set(...p.pos); controls.target.set(...p.target);
+  camera.fov = p.fov; camera.updateProjectionMatrix(); controls.update();
+  document.querySelectorAll("#views button").forEach((b) => (b.dataset.on = b.dataset.view === v));
+}
+function applyRig() {
+  names.forEach((n, i) => (uniforms.camOn.value[i] = cfg.rigs[state.rig].includes(n) ? 1 : 0));
+  frusta.children.forEach((l) => (l.visible = cfg.rigs[state.rig].includes(l.userData.name)));
+  document.querySelectorAll("#rigs button").forEach((b) => (b.dataset.on = b.dataset.rig === state.rig));
+}
+const rigBox = document.getElementById("rigs");
+Object.keys(cfg.rigs).forEach((r) => { const b = document.createElement("button"); b.textContent = r === "all" ? "All shots" : "4 cameras"; b.dataset.rig = r; rigBox.appendChild(b); });
+rigBox.onclick = (e) => { if (e.target.dataset.rig) { state.rig = e.target.dataset.rig; applyRig(); } };
+document.getElementById("views").onclick = (e) => e.target.dataset.view && setView(e.target.dataset.view);
+document.getElementById("walls").onclick = (e) => {
+  if (!e.target.dataset.wall) return; state.wall = e.target.dataset.wall; buildBowl();
+  document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === state.wall));
+};
+const rad = document.getElementById("radius");
+rad.oninput = () => { state.radius = +rad.value; document.getElementById("radiusv").textContent = rad.value + " m"; if (state.wall === "fixed") buildBowl(); };
+document.getElementById("frusta").onchange = (e) => (frusta.visible = e.target.checked);
+document.getElementById("seams").onchange = (e) => (uniforms.tint.value = e.target.checked ? 1 : 0);
+
+buildBowl(); applyRig(); setView("chase");
+document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
