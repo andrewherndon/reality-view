@@ -13,3 +13,4 @@ tests/t4/viewer/da3tex.*
 tests/t5/out/splat*/
 tests/t4/viewer/pano-fill.jpg
 tests/t10/out/
+tests/t4/viewer/genfill.*

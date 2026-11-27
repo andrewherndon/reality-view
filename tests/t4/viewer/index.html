@@ -47,6 +47,7 @@
     <button data-cloud="">Off</button><button data-cloud="rig9u">VGGT 9</button><button data-cloud="rig12u">VGGT + context</button><button data-cloud="fit9">Ground-fit</button><button data-cloud="da3_12">DA3</button>
   </div>
   <label><input type="checkbox" id="hidebowl"> hide bowl (with a mesh on, the bowl only fills its holes)</label>
+  <label><input type="checkbox" id="genfill" checked> generated fill (T10: inpainted, lifted to 3D)</label>
   <div id="backdrop" style="margin-top:6px">hole fill: <button data-bd="photos">bowl photos</button><button data-bd="pano">inpainted pano (T10)</button></div>
   <div class="lbl">T5 · DA3 mesh (photos on measured depth)</div>
   <div class="row" id="meshes">
@@ -336,6 +337,30 @@ async function buildTexMat() {
 
 // ---------- T5 depth mesh: one surface per photo, cut at depth jumps ----------
 let meshes = null;
+// camera-space depth (m) packed into RGB as millimetres — for ?depthpass captures (T10 lift)
+const depthMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide,
+  vertexShader: `varying float vz; void main() { vec4 v = modelViewMatrix * vec4(position, 1.); vz = -v.z; gl_Position = projectionMatrix * v; }`,
+  fragmentShader: `varying float vz; void main() { float mm = floor(clamp(vz, 0., 16000.) * 1000.);
+    gl_FragColor = vec4(floor(mm / 65536.) / 255., mod(floor(mm / 256.), 256.) / 255., mod(mm, 256.) / 255., 1.); }` });
+// T10: generated fill — inpainted chase-view pixels lifted to 3D (tests/t10/lift.py → genfill.{json,bin})
+let genfill = null;
+async function loadGenfill() {
+  try {
+    const meta = await (await fetch("genfill.json", { cache: "no-store" })).json();
+    const buf = await (await fetch("genfill.bin", { cache: "no-store" })).arrayBuffer();
+    const pos = new Float32Array(buf, 0, meta.nv * 3), idx = new Uint32Array(buf, meta.nv * 12, meta.ni);
+    const c8 = new Uint8Array(buf, meta.nv * 12 + meta.ni * 4, meta.nv * 3);
+    const col = new Float32Array(c8.length); for (let i = 0; i < c8.length; i++) col[i] = Math.pow(c8[i] / 255, 2.2);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    genfill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })); scene.add(genfill);
+    const q = new URLSearchParams(location.search);
+    genfill.visible = q.get("fill") !== "0"; document.getElementById("genfill").checked = genfill.visible;
+    if (window.DEPTHPASS) genfill.material = depthMat;
+  } catch (e) { /* no fill yet */ }
+}
+
 async function showMesh(mode) {
   document.querySelectorAll("#meshes button").forEach((b) => (b.dataset.on = b.dataset.mesh === mode));
   if (!meshes && mode) {
@@ -360,19 +385,21 @@ async function showMesh(mode) {
   if (meshes) {
     meshes.car.visible = !!mode; meshes.ctx.visible = mode === "all";
     if (!meshes.vcol) meshes.vcol = meshes.car.material;
-    meshes.car.material = mode === "tex" ? texMat : meshes.vcol;
+    meshes.car.material = window.DEPTHPASS ? depthMat : mode === "tex" ? texMat : meshes.vcol;
   }
+  if (mode && !genfill) await loadGenfill();
+  if (genfill) genfill.visible = !!mode && document.getElementById("genfill").checked;
   // with a mesh on, the bowl stays as a backdrop (drawn first, depth cleared) that only fills the mesh's holes
   if (mode) {
-    document.getElementById("hidebowl").checked = false; bowl.visible = outer.visible = sky.visible = true; showCloud("");
+    document.getElementById("hidebowl").checked = true; bowl.visible = outer.visible = sky.visible = false; showCloud("");
     if (state.wall !== "measured") {                               // measured wall: backdrop matches the real distances
       state.wall = "measured"; buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === "measured"));
     }
-    if (!panoMat && await loadPano()) setBackdrop(true);
   }
 }
 document.getElementById("meshes").onclick = (e) => e.target.dataset.mesh !== undefined && showMesh(e.target.dataset.mesh);
 document.getElementById("clouds").onclick = (e) => e.target.dataset.cloud !== undefined && showCloud(e.target.dataset.cloud);
+document.getElementById("genfill").onchange = (e) => { if (genfill) genfill.visible = e.target.checked; };
 document.getElementById("backdrop").onclick = async (e) => { if (!e.target.dataset.bd) return; if (!panoMat) await loadPano(); setBackdrop(e.target.dataset.bd === "pano"); };
 document.getElementById("hidebowl").onchange = (e) => { const v = !e.target.checked; bowl.visible = outer.visible = sky.visible = v; };
 
@@ -389,6 +416,7 @@ buildBowl(); applyRig(); setView("chase");
     camera.up.set(...(c.length > 7 ? c.slice(7, 10) : [0, 0, 1])); camera.position.set(c[0], c[1], c[2]);
     camera.fov = c[6]; camera.updateProjectionMatrix(); camera.lookAt(c[3], c[4], c[5]);
   }
+  if (q.has("depthpass")) window.DEPTHPASS = true;
   if (q.has("holes")) { window.HOLES = true; scene.background = new THREE.Color(1, 0, 1); carGroup.visible = frusta.visible = false; }
   if (q.get("wall")) { state.wall = q.get("wall"); buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === state.wall)); } }
 document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;

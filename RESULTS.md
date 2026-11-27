@@ -9,7 +9,7 @@
 | T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
 | T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** Best render: textured per-camera depth meshes. Splats fit training views but streak from the chase view with car cameras only. |
 | T6 Difix realism gap | ✅ Done | Zero-shot Difix is a mild cleanup; Difix+ref adds real realism but hallucinates (grass→pavers, holes→walls). Not demo-ready without fine-tuning (T9); fix coverage with cameras, not inpainting. |
-| T10 Hole inpainting | 🟡 In progress | Panorama inpaint as the hole backdrop works end to end; SDXL quality is patchy → try FLUX Fill, perspective (cube-face) inpainting. |
+| T10 Hole inpainting | 🟡 In progress | Panorama-on-bowl fill: wrong by construction. Chase-view inpaint lifted to 3D with anchored depth: works from the chase view and moderate orbits (generated roof sits on the house); needs more viewpoints and a better model. |
 | T7 Refiner speed | ✅ Partial | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). T4 (Wavelength-class): 324 ms @512×288 → not live. L4: no AWS capacity. Cloud live path needs L40S-class or a distilled model. |
 
 ## T10 — Hole filling by panorama inpainting (2026-11-27)
@@ -29,6 +29,23 @@ The backdrop now shows the same scene as the mesh (no second copy of the house),
 `t10-pano-backdrop.jpg`: left measured-wall bowl photos, right inpainted panorama (chase / low).
 Limits: equirect distortion near the poles confuses the model; content behind objects as seen from the chase
 camera is still thin; each run invents different content (fine offline, would flicker if re-run live).
+
+### T10 option 1 — inpaint the chase view, lift it into 3D
+
+The panorama-on-bowl fill above was wrong by construction (2D fill on a one-distance oval wall). Instead:
+capture the chase view with holes + a depth pass (`capture_view.sh`, viewer `?depthpass`) → SDXL inpaint
+that normal perspective image, holes pre-filled with surrounding colour (`inpaint_view.py`, ~15 s/seed on
+the L4) → DA3 depth on the filled image → scale it to the real depth around the holes and diffuse the
+remaining log-ratio into them so filled surfaces meet real ones without a step (`lift.py`; band residual
+7 %) → a vertex-coloured mesh layer in the viewer ("generated fill", `genfill.*`).
+
+- `t10-chase-inpaint-seeds.jpg`: given the whole house, SDXL continues it — 2 of 4 seeds draw a proper
+  shingle roof, blue sky, trees. Small holes inside tree canopies stay blurry.
+- `t10-lifted-fill-views.jpg` (chase / low / orbit / far back): from the chase view it matches the fill; from
+  an off-axis orbit the generated roof still sits on the house. Breaks: areas the chase view didn't see stay
+  black (low, far views); invented objects (the SUV's rear) become flat cards; tree gaps streak.
+- Next: fill a few more viewpoints in turn (each sees the earlier fills as real), FLUX Fill for quality,
+  and keep fills of object parts (cars) out — let those fade instead.
 
 ## T6 — Difix realism gap (2026-11-27)
 
