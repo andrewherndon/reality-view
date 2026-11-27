@@ -1,0 +1,17 @@
+1
+chase-fixed: holes 22% → done (difix)
+chase-measured: holes 33% → done (difix)
+context-measured: holes 13% → done (difix)
+low-measured: holes 21% → done (difix)
+T7 difix fp16 512x288: 75 ms/frame
+T7 difix fp16 768x432: 127 ms/frame
+T7 difix fp16 1024x576: 235 ms/frame
+chase-fixed: holes 22% → done (difix_ref)
+chase-measured: holes 33% → done (difix_ref)
+context-measured: holes 13% → done (difix_ref)
+low-measured: holes 21% → done (difix_ref)
+T7 difix_ref fp16 512x288: 109 ms/frame
+T7 difix_ref fp16 768x432: 233 ms/frame
+T7 difix_ref fp16 1024x576: 440 ms/frame
+
+[exited with code 0]

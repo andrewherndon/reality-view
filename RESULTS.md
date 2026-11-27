@@ -8,8 +8,47 @@
 | T3 Calibration | ⏸ Skipped (phone) | Phone photos use Samsung shape correction (on) + EXIF focal length (13 mm-equiv.) as an ideal pinhole. Real fisheyes: calibrate later with the checkerboard shown full-screen on the Mac (no printer needed). |
 | T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
 | T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** |
-| T6 Difix realism gap | Next | |
-| T7 Refiner speed | Next | |
+| T6 Difix realism gap | ✅ Done | Zero-shot Difix is a mild cleanup; Difix+ref adds real realism but hallucinates (grass→pavers, holes→walls). Not demo-ready without fine-tuning (T9); fix coverage with cameras, not inpainting. |
+| T7 Refiner speed | ✅ Partial | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). T4 (Wavelength-class): 324 ms @512×288 → not live. L4: no AWS capacity. Cloud live path needs L40S-class or a distilled model. |
+
+## T6 — Difix realism gap (2026-11-27)
+
+**Inputs:** clean 1024×576 renders from the T4 viewer with the DA3-measured wall (`tests/t6/inputs/`):
+chase, chase with fixed wall, "your photo" context view, low side view. Models: `nvidia/difix` and
+`nvidia/difix_ref` (NVIDIA non-commercial licence; fine for personal use). Reference image for difix_ref:
+the real context photo for the context view (best case — it's the same viewpoint) and the dash photo
+otherwise (realistic case — a live forward camera). Also tested: pre-filling the black holes with OpenCV
+inpainting before Difix. Scripts: `tests/t6/run_difix*.py`; figures: `tests/t6/figures/`.
+
+| Variant | Result |
+|---|---|
+| Difix, zero-shot | Sharper; grass streaks become grass-like texture. Holes, SUV stretch and box car unchanged. Mild. |
+| Difix + reference photo | Clear jump: house/trees/SUV look photographic, colours pulled to the real overcast light. But the streaky ground turns into a **brick-paver pattern**. |
+| Holes pre-filled + Difix(+ref) | Holes become plausible-looking but **invented** content (brick walls, siding). |
+
+**Decisions:**
+- Zero-shot Difix is not enough for a Phase A demo. Fine-tune on own (input render, real target) pairs
+  (T9) so it learns this rig's artifacts (streaks = ground, not pavers).
+- Don't inpaint coverage holes with a generator in a driving display — fix them with camera
+  coverage (fisheye width, T4) and keep the validity mask; tint/fade low-validity regions.
+- A live reference frame (front camera) is worth feeding the refiner: it fixes colour/lighting.
+
+## T7 — Refiner speed (2026-11-27)
+
+Difix one-step, fp16 after warm-up, single frame (`tests/t7/time_difix.py`, raw `tests/t6/timings-l40s.txt`):
+
+| GPU | Difix 512×288 | 768×432 | 1024×576 | Difix+ref 512×288 | 1024×576 |
+|---|---|---|---|---|---|
+| L40S (g6e.xlarge, $1.86/h) | 75 ms | 127 ms | 235 ms | 109 ms | 440 ms |
+| T4 (g4dn.xlarge, $0.53/h) | 324 ms | 693 ms | 1275 ms | 581 ms | 2570 ms |
+| L4 (g6.xlarge) | no capacity in us-east-1 (all AZs, 2026-11-27) | | | | |
+| M4 Mac (MPS) | not run | | | | |
+
+**Decisions:**
+- T4 (the only Wavelength GPU) is too slow for full Difix live → the edge path needs a distilled,
+  smaller refiner; full Difix only fits L40S-class at ≤768×432 (~8 fps at 1024×576 even there).
+- Phase A cloud refiner: L40S @512×288–768×432, or distill early. Expect L4 ≈ between T4 and L40S.
+- g6/g5 capacity in us-east-1 is unreliable: use spot/other regions or plan for g6e.
 
 ## T5 — Learned geometry on the phone photos (2026-11-27)
 

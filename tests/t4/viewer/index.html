@@ -248,6 +248,7 @@ buildBowl(); applyRig(); setView("chase");
   if (q.get("cloud")) showCloud(q.get("cloud"));
   if (q.has("hidebowl")) { document.getElementById("hidebowl").checked = true; bowl.visible = outer.visible = sky.visible = false; }
   if (q.get("view")) setView(q.get("view"));
+  if (q.has("clean")) { for (const id of ["panel", "help", "dbg"]) { const el = document.getElementById(id); if (el) el.style.display = "none"; } frusta.visible = false; }
   if (q.get("wall")) { state.wall = q.get("wall"); buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === state.wall)); } }
 document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
