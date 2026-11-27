@@ -10,3 +10,4 @@ tests/t4/viewer/da3mesh.*
 tests/t4/viewer/da3tex.*
 .gpu-ip
 .tmp/
+tests/t5/out/splat*/
