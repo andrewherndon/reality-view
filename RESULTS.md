@@ -6,8 +6,49 @@
 | T1 Cellular RTT | ⏸ Skipped | No router/SIMs yet |
 | T2 Camera latency | ⏸ Skipped | No cameras yet |
 | T3 Calibration | ⏸ Skipped (phone) | Phone photos use Samsung shape correction (on) + EXIF focal length (13 mm-equiv.) as an ideal pinhole. Real fisheyes: calibrate later with the checkerboard shown full-screen on the Mac (no printer needed). |
-| T4 Bowl render | ⏳ Waiting on photos | |
-| T5–T7 | — | |
+| T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
+| T5 Learned depth | Next | VGGT / Depth Anything 3 on these photos vs the bowl |
+| T6–T7 | — | |
+
+## T4 — Bowl render from phone photos (2026-11-27)
+
+**Inputs:** `photos/` — 13 Z Flip 7 shots, car on grass in the front yard (house/garage ahead, driveway
+with SUV + Honda on the driver side, field behind). 0.5× lens, shape correction on → ideal pinhole,
+f from EXIF 13 mm-equiv (≈106° horizontal). No tape measurements: positions from SN95 dimensions
+(`tests/t4/rig.py`), tilts read off each photo's horizon (sides ~37–42° down, grille 27°, rear 37°).
+Renderer: `tests/t4/bowl.py` (numpy ray-cast: flat ground → vertical wall, angle-weighted blend, red
+paint masked as ego car, box placeholder car). Figures: `tests/t4/figures/`.
+
+**Rigs compared:** `4cam` = grille, trunk, two mirror-standard shots (the planned layout);
+`all` = + forward/back-angled mirror shots + dash (stands in for real fisheye width).
+
+| View | 4cam coverage | all coverage |
+|---|---|---|
+| Chase (9.1 m back, 4.5 m up, 24° down) | 61 % | 89 % |
+| Top-down | 65 % | 85 % |
+
+**What works:** chase view is recognizable — house, fence, garage, driveway cars in the right places;
+ground continuous across seams with all shots; ~1.5 s per 1280×720 frame in numpy (a GPU shader will be
+milliseconds).
+
+**What doesn't:**
+- 106° phone lenses leave an X of blind gaps at the car's corners (`topdown-4cam-vs-all.jpg`). The real
+  side cameras must be true fisheyes (≥170°) or two cameras per side.
+- Tall objects inside the wall (the SUV ~3–4 m away) smear across ground and wall — inherent to a bowl.
+- Hand-tuned per-azimuth wall distances made the SUV *worse* than a fixed 8 m wall
+  (`chase-wall-fixed-vs-azimuth.jpg`): per-direction depth only helps when measured.
+- From far behind (`context-real-vs-render.jpg`, matched to the real 15-ft photo, ~11 m back, 1.6 m up)
+  the ground behind the car is seen only at grazing angles by the low rear camera → long streaks; the
+  driver-side SUV becomes a huge mirrored smear. A chase view must stay close and high, or needs depth.
+- Nothing above ~2 m is seen except via the dash camera (cameras all tilt down) → sky/upper wall empty.
+
+**Decisions:**
+- Live geometry pass: fixed wall (~8 m) by default; per-azimuth only from measured depth (T5).
+- Chase camera framing: keep the area behind the car within ~6 m; a 25–35° down pitch hides the far
+  ground streaks.
+- Rear camera: mount higher (≥0.9 m) and less steep (~25°) to see more road behind; side cameras need
+  fisheye width, which is the main coverage driver.
+- Car: replace the box with a real SN95 mesh (or the Aero product shot as a sprite) — cosmetic.
 
 ## T0 — Surface GPU compute (2026-11-27)
 
