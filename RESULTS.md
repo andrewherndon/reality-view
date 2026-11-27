@@ -5,7 +5,7 @@
 | T0 Surface GPU compute | ✅ Pass | Phase B (on-device refiner) stays alive: FP16 CNNs on the GPU, ≥512×288 |
 | T1 Cellular RTT | ⏸ Skipped | No router/SIMs yet |
 | T2 Camera latency | ⏸ Skipped | No cameras yet |
-| T3 Calibration | ⏳ Waiting on photos (optional for the phone) | |
+| T3 Calibration | ⏸ Skipped (phone) | Phone photos use Samsung shape correction (on) + EXIF focal length (13 mm-equiv.) as an ideal pinhole. Real fisheyes: calibrate later with the checkerboard shown full-screen on the Mac (no printer needed). |
 | T4 Bowl render | ⏳ Waiting on photos | |
 | T5–T7 | — | |
 
