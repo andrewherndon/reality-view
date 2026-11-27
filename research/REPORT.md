@@ -1,6 +1,4 @@
 
-
-<pasted_content id="e7a0">
 # Building a "Reality View" Chase Cam for a 1995 Mustang: Research Report and Test Plan
 
 **Bottom line:** Use your leading plan with three changes. (1) Make the cheap geometry render much richer, and keep a pixel-aligned one-step refiner. (2) Plan for a feed-forward "memory" of routes you have already driven. (3) Don't count on a realistic generator running fully on the Surface until a one-day Vulkan benchmark shows it can. Your Surface Pro 11 X Plus actually has the larger **Adreno X1-85** GPU, not the X1-45. It runs on Linux through Turnip, but Linux GPU ML compute is still immature. The cellular cloud path is the realistic way to get photorealism in 2026–27.
@@ -388,6 +386,3 @@ Rejected or deferred:
 - Turnip/ncnn/IREE performance on your exact device is unmeasured, so all on-device FPS figures here are estimates.
 - AWS spot prices change hourly; figures are late-2026 tracker snapshots.
 - Latency, storage and cost numbers marked "est." are engineering estimates, not measurements.
-</pasted_content id="e7a0">
-
- so this is research for the reality view feature im working on. what i'd like to start doing is the testing portion and write up a doc with the results of our testing. starting with the first test, can skip 1/2 for now as i don't have the hardware and its not important. for the rest of the tests, I can take pictures from .5 mode on my z flip and provide them to you as a proxy for what the cameras might see (right now have no extra hardware outside of the surface pro and this mac). i'd assume we'd create a new folder under the headunit folder to start on these items. the surface pro is undocked and next to me inside and on the network. if you have any questions before we start feel free to ask
