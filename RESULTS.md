@@ -7,7 +7,7 @@
 | T2 Camera latency | ⏸ Skipped | No cameras yet |
 | T3 Calibration | ⏸ Skipped (phone) | Phone photos use Samsung shape correction (on) + EXIF focal length (13 mm-equiv.) as an ideal pinhole. Real fisheyes: calibrate later with the checkerboard shown full-screen on the Mac (no printer needed). |
 | T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
-| T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** |
+| T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** Best render: textured per-camera depth meshes. Splats fit training views but streak from the chase view with car cameras only. |
 | T6 Difix realism gap | ✅ Done | Zero-shot Difix is a mild cleanup; Difix+ref adds real realism but hallucinates (grass→pavers, holes→walls). Not demo-ready without fine-tuning (T9); fix coverage with cameras, not inpainting. |
 | T7 Refiner speed | ✅ Partial | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). T4 (Wavelength-class): 324 ms @512×288 → not live. L4: no AWS capacity. Cloud live path needs L40S-class or a distilled model. |
 
@@ -94,6 +94,22 @@ batch to a common size, and the portrait context shots forced a square). Fix: pa
 at 756 px (L4, 6.8 s for 12 photos, 16.8 GB) → 98 % of each photo's width, 574×756 depth, pose error
 0.22 / 0.34 m (was 0.23 / 0.47). Holes around the car mostly filled, the SUV becomes a solid car
 (`cropped-vs-uncropped.jpg`). 1008 px ran out of memory on the L4 (24 GB).
+Correction: at 756 px DA3 **stretches** each (padded) photo onto its 756×574 grid rather than cropping —
+checked against its processed images (mean error 4.6/255 stretched vs 24 cropped). Re-mapped; edges and the
+SUV's wheel line up better (`texture-crop-vs-stretch-mapping.jpg`, left old / right new).
+
+**Gaussian splats** (`tests/t5/train_splat.py`, gsplat 1.5.3 on the L4; init from DA3 points, DA3 depth as
+a log-depth loss, L1 + SSIM, densification capped at 1.5M, SH degree 1; 7000 steps at 1512×1148 ≈ 8 min;
+`splats-car-vs-all.jpg`: chase, low, a training view; top car cameras only, bottom + context shots).
+- First three runs were broken by trainer bugs, not by splatting: a box-filter SSIM whose gradient pushed
+  the fit *away* from the photo, one shared init size for every Gaussian (huge overlapping blobs), a clamp
+  before the loss, and the crop-vs-stretch photo mapping. Symptom: rainbow speckle even on training views.
+  A single-view L1-only fit (error 0.026) is the quick sanity check.
+- Fixed: training views are photographic (mean L1 0.075 across views, right column).
+- Novel views are not. From the chase camera (4.5 m up, 9 m back — far outside every photo position) the
+  car-only splat is radial streaks plus a red smear (the car cameras' own paint, not masked); with the
+  context shots the Mustang and house hold together but floaters remain. Sparse, inward-poor views can't
+  constrain what the chase camera sees; the textured depth mesh degrades more gracefully there.
 
 **Decisions:**
 - **Render path = per-camera depth meshes, not a bowl.** Live: small metric depth model per camera on the
@@ -104,6 +120,9 @@ at 756 px (L4, 6.8 s for 12 photos, 16.8 GB) → 98 % of each photo's width, 574
   Surface (Depth-Anything-class small, ~25M) → a T12-style benchmark. One wall distance per direction is
   still a compromise (only the nearest object stands up).
 - Data pipeline: always `exif_transpose` before any model.
+- **Splats are not the chase-cam path from car cameras alone** — they fit what the cameras saw and streak
+  everywhere else. Use for an offline route/garage memory built from more views (drive-by video), and
+  refine their novel views with T9. Mask own-car paint before training.
 
 ## T4 — Bowl render from phone photos (2026-11-27)
 

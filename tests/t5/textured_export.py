@@ -1,7 +1,7 @@
 """T5e: data for occlusion-aware multi-view texturing of the DA3 depth meshes.
 
 Per car camera, in the car frame: world→camera rotation, centre, intrinsics mapped to the full-res
-upright photo (DA3 resized the short side to 378 and centre-cropped — we undo that), the region of
+upright photo (DA3 stretches its input to its grid; portrait shots were padded to 4:3 first), the region of
 the photo DA3 actually saw, and its depth map in metres (for visibility tests in the shader).
 
     .venv/bin/python tests/t5/textured_export.py tests/t5/out/da3_12.npz → tests/t4/viewer/da3tex.{json,bin}
@@ -32,15 +32,16 @@ for i in idx:
     key = by_file[names[i]][0]
     W, H = ImageOps.exif_transpose(Image.open(PHOTOS / names[i])).size
     Hp, Wp = depth.shape[1:]
-    sc = max(Wp / W, Hp / H); ox = (W * sc - Wp) / 2; oy = (H * sc - Hp) / 2   # resize, then centre-crop
+    # DA3 input = photo (portrait: centre-padded with black to 4:3) STRETCHED to Wp x Hp — not cropped
+    Wn = W if W >= H else round(H * 4 / 3); ox = (Wn - W) // 2
     k = K[i]
     cams.append({
         "key": key, "img": f"img/{key}.jpg",
         "R": (R[i] @ Rm.T).tolist(),                        # car → camera
         "C": (s * Rm @ centers[i] + tm).tolist(),
-        "f": [k[0, 0] / (sc * W), k[1, 1] / (sc * H)],      # normalised to the full photo
-        "c": [(k[0, 2] + ox) / (sc * W), (k[1, 2] + oy) / (sc * H)],
-        "crop": [ox / (sc * W), oy / (sc * H), (ox + Wp) / (sc * W), (oy + Hp) / (sc * H)],
+        "f": [k[0, 0] * Wn / (Wp * W), k[1, 1] / Hp],       # normalised to the full photo
+        "c": [(k[0, 2] * Wn / Wp - ox) / W, k[1, 2] / Hp],
+        "crop": [-ox / W, 0.0, (Wn - ox) / W, 1.0],         # the depth map's extent in photo coords
     })
     blobs.append((depth[i] * s).astype(np.float32))         # camera z in metres
 out = HERE.parents[0] / "t4/viewer/da3tex"
