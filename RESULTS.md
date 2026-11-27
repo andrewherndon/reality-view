@@ -98,6 +98,12 @@ Correction: at 756 px DA3 **stretches** each (padded) photo onto its 756×574 gr
 checked against its processed images (mean error 4.6/255 stretched vs 24 cropped). Re-mapped; edges and the
 SUV's wheel line up better (`texture-crop-vs-stretch-mapping.jpg`, left old / right new).
 
+**Holes → bowl backdrop** (`mesh-holes-bowl-backdrop.jpg`; columns: mesh only / + fixed-wall bowl / + measured-wall bowl):
+the viewer draws the bowl first, clears depth, then the mesh, so the bowl only shows through the mesh's
+holes (depth cuts, disocclusions, ground beside the car). With the DA3-measured wall it fills them without
+smearing; the fixed 8 m wall smears the SUV. Still dark: only what no camera saw (sky/tree tops above the
+phone's FOV, beyond the driveway). Now the default with a mesh on.
+
 **Gaussian splats** (`tests/t5/train_splat.py`, gsplat 1.5.3 on the L4; init from DA3 points, DA3 depth as
 a log-depth loss, L1 + SSIM, densification capped at 1.5M, SH degree 1; 7000 steps at 1512×1148 ≈ 8 min;
 `splats-car-vs-all.jpg`: chase, low, a training view; top car cameras only, bottom + context shots).

@@ -46,7 +46,7 @@
   <div class="row" id="clouds">
     <button data-cloud="">Off</button><button data-cloud="rig9u">VGGT 9</button><button data-cloud="rig12u">VGGT + context</button><button data-cloud="fit9">Ground-fit</button><button data-cloud="da3_12">DA3</button>
   </div>
-  <label><input type="checkbox" id="hidebowl"> hide bowl</label>
+  <label><input type="checkbox" id="hidebowl"> hide bowl (with a mesh on, the bowl only fills its holes)</label>
   <div class="lbl">T5 · DA3 mesh (photos on measured depth)</div>
   <div class="row" id="meshes">
     <button data-mesh="">Off</button><button data-mesh="tex">Textured (full-res)</button><button data-mesh="car">Vertex colours</button><button data-mesh="all">+ context shots</button>
@@ -335,7 +335,13 @@ async function showMesh(mode) {
     if (!meshes.vcol) meshes.vcol = meshes.car.material;
     meshes.car.material = mode === "tex" ? texMat : meshes.vcol;
   }
-  if (mode) { document.getElementById("hidebowl").checked = true; bowl.visible = outer.visible = sky.visible = false; showCloud(""); }
+  // with a mesh on, the bowl stays as a backdrop (drawn first, depth cleared) that only fills the mesh's holes
+  if (mode) {
+    document.getElementById("hidebowl").checked = false; bowl.visible = outer.visible = sky.visible = true; showCloud("");
+    if (state.wall !== "measured") {                               // measured wall: backdrop matches the real distances
+      state.wall = "measured"; buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === "measured"));
+    }
+  }
 }
 document.getElementById("meshes").onclick = (e) => e.target.dataset.mesh !== undefined && showMesh(e.target.dataset.mesh);
 document.getElementById("clouds").onclick = (e) => e.target.dataset.cloud !== undefined && showCloud(e.target.dataset.cloud);
@@ -351,7 +357,18 @@ buildBowl(); applyRig(); setView("chase");
   if (q.get("wall")) { state.wall = q.get("wall"); buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === state.wall)); } }
 document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+renderer.autoClear = false;
+renderer.setAnimationLoop(() => {
+  controls.update(); renderer.clear();
+  const bg = [bowl, outer, sky];
+  if (meshes && meshes.car.visible && bowl.visible) {            // two passes: bowl backdrop, then everything else on top
+    const fg = scene.children.filter((o) => o.visible && !bg.includes(o));
+    fg.forEach((o) => (o.visible = false)); renderer.render(scene, camera); renderer.clearDepth();
+    fg.forEach((o) => (o.visible = true)); bg.forEach((o) => (o.visible = false));
+    const back = scene.background; scene.background = null;    // else three.js repaints it over pass 1
+    renderer.render(scene, camera); bg.forEach((o) => (o.visible = true)); scene.background = back;
+  } else renderer.render(scene, camera);
+});
 </script>
 </body>
 </html>
