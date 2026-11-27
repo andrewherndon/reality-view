@@ -7,8 +7,46 @@
 | T2 Camera latency | ⏸ Skipped | No cameras yet |
 | T3 Calibration | ⏸ Skipped (phone) | Phone photos use Samsung shape correction (on) + EXIF focal length (13 mm-equiv.) as an ideal pinhole. Real fisheyes: calibrate later with the checkerboard shown full-screen on the Mac (no printer needed). |
 | T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
-| T5 Learned depth | Next | VGGT / Depth Anything 3 on these photos vs the bowl |
-| T6–T7 | — | |
+| T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** |
+| T6 Difix realism gap | Next | |
+| T7 Refiner speed | Next | |
+
+## T5 — Learned geometry on the phone photos (2026-11-27)
+
+**Setup:** AWS g6e.xlarge (L40S 48 GB; g6/g5 had no capacity in us-east-1), PyTorch DLAMI.
+Models: VGGT-1B (`facebook/VGGT-1B`, non-commercial checkpoint) and Depth Anything 3
+`DA3NESTED-GIANT-LARGE` (poses + metric depth). Inputs: 9 car photos, and 9 + the 3 context shots.
+Scripts: `tests/t5/` (`run_vggt.py`, `run_da3.py` on the GPU; `analyze.py`, `ground_fit.py`,
+`measured_wall.py` locally). Pose check: similarity-align recovered camera centres to the rig estimate.
+
+**Gotcha:** 4 car photos are stored upside-down with EXIF "Rotate 180" (context shots "Rotate 90"); VGGT's
+loader ignores EXIF. Raw input gave poses off by up to 2.6 m and a broken cloud. Fixed by baking orientation.
+
+| Model / input | time (L40S) | pose error mean / max | notes |
+|---|---|---|---|
+| VGGT, 9 photos | 0.51 s | 0.50 / 1.94 m | rear camera lands mid-car (shares nothing) |
+| VGGT, 12 photos | 0.74 s | 0.44 / 1.27 m | context shot placed at (−13.6, −0.9, 2.0) m vs hand estimate (−13.2, −0.8, 1.6) |
+| DA3 nested, 9 | 2.35 s | 0.46 / 1.15 m | |
+| DA3 nested, 12 | 1.40 s | **0.23 / 0.47 m** | yaw within ~15°, pitch within ~7° |
+
+(Errors include my rig guesses being approximate — the side shots weren't all from one exact spot.)
+
+**Ground-plane self-calibration** (per-camera depth, RANSAC ground plane → tilt, roll, height):
+tilts agree with the horizon reading within ~3° on the standard shots; side photos had 4–10° roll
+(handheld). Works when ≥40 % of the lower image is ground; the dash needs the hood masked.
+
+**Adaptive bowl from measured depth** (`chase-fixed-vs-da3-wall.jpg`): per-10° nearest structure from the
+DA3 cloud — ahead 12.6 m (house ≈ 13 m ✓), driver side 4.5–4.8 m (SUV ✓), rear ~9.5 m. The SUV now stands
+up as a car side instead of smearing flat; far sectors stay reasonable. VGGT depth (518 px) gave 6–7 m
+everywhere and pulled far things in.
+
+**Decisions:**
+- Live rig: **fixed calibrated extrinsics** (measured once, refined by ground-plane fit) — don't solve poses
+  per frame; low-overlap car cameras are exactly where learned pose estimation is weakest.
+- Depth for the adaptive bowl: offline DA3 works; live needs a small per-camera metric depth model on the
+  Surface (Depth-Anything-class small, ~25M) → a T12-style benchmark. One wall distance per direction is
+  still a compromise (only the nearest object stands up).
+- Data pipeline: always `exif_transpose` before any model.
 
 ## T4 — Bowl render from phone photos (2026-11-27)
 

@@ -3,3 +3,6 @@
 __pycache__/
 .venv/
 tests/t4/viewer/img/
+tests/t5/out/*.npz
+tests/t4/viewer/*-cloud.bin
+tests/t4/viewer/*-cloud.json

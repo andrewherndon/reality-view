@@ -36,11 +36,17 @@
   <div class="lbl">Wall</div>
   <div class="row" id="walls">
     <button data-wall="fixed">Fixed</button>
-    <button data-wall="azimuth">Per direction</button>
+    <button data-wall="azimuth">Guessed</button>
+    <button data-wall="measured">Measured (DA3)</button>
   </div>
   <label>radius <input type="range" id="radius" min="3" max="25" step="0.5" value="8"><span id="radiusv">8 m</span></label>
   <label><input type="checkbox" id="frusta" checked> show phone positions</label>
   <label><input type="checkbox" id="seams"> tint by camera</label>
+  <div class="lbl">T5 · VGGT points</div>
+  <div class="row" id="clouds">
+    <button data-cloud="">Off</button><button data-cloud="rig9u">VGGT 9</button><button data-cloud="rig12u">VGGT + context</button><button data-cloud="fit9">Ground-fit</button><button data-cloud="da3_12">DA3</button>
+  </div>
+  <label><input type="checkbox" id="hidebowl"> hide bowl</label>
 </div>
 <div id="help">drag: orbit · right-drag / two fingers: pan · scroll: zoom</div>
 
@@ -139,7 +145,7 @@ let bowl;
 const state = { rig: "all", wall: "fixed", radius: 8 };
 function wallR(azDeg) {
   if (state.wall === "fixed") return state.radius;
-  const a = ((azDeg % 360) + 360) % 360, W = cfg.wall;
+  const a = ((azDeg % 360) + 360) % 360, W = state.wall === "measured" ? cfg.wall_measured : cfg.wall;
   for (let i = 0; i < W.length - 1; i++) if (a >= W[i][0] && a <= W[i + 1][0]) {
     const t = (a - W[i][0]) / (W[i + 1][0] - W[i][0]); return W[i][1] + t * (W[i + 1][1] - W[i][1]);
   }
@@ -219,7 +225,30 @@ rad.oninput = () => { state.radius = +rad.value; document.getElementById("radius
 document.getElementById("frusta").onchange = (e) => (frusta.visible = e.target.checked);
 document.getElementById("seams").onchange = (e) => (uniforms.tint.value = e.target.checked ? 1 : 0);
 
+// ---------- T5 point clouds (VGGT, aligned to the car frame) ----------
+let cloud;
+async function showCloud(name) {
+  if (cloud) { scene.remove(cloud); cloud.geometry.dispose(); cloud = null; }
+  document.querySelectorAll("#clouds button").forEach((b) => (b.dataset.on = b.dataset.cloud === name));
+  if (!name) return;
+  const meta = await (await fetch(name + "-cloud.json")).json();
+  const buf = await (await fetch(name + "-cloud.bin")).arrayBuffer();
+  const pos = new Float32Array(buf, 0, meta.n * 3), col = new Uint8Array(buf, meta.n * 12, meta.n * 3);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3, true));
+  cloud = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.04, vertexColors: true }));
+  scene.add(cloud);
+}
+document.getElementById("clouds").onclick = (e) => e.target.dataset.cloud !== undefined && showCloud(e.target.dataset.cloud);
+document.getElementById("hidebowl").onchange = (e) => { const v = !e.target.checked; bowl.visible = outer.visible = sky.visible = v; };
+
 buildBowl(); applyRig(); setView("chase");
+{ const q = new URLSearchParams(location.search);
+  if (q.get("cloud")) showCloud(q.get("cloud"));
+  if (q.has("hidebowl")) { document.getElementById("hidebowl").checked = true; bowl.visible = outer.visible = sky.visible = false; }
+  if (q.get("view")) setView(q.get("view"));
+  if (q.get("wall")) { state.wall = q.get("wall"); buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === state.wall)); } }
 document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
