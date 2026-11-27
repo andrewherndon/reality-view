@@ -1,4 +1,4 @@
-"""T10b (GPU): fill the panorama's holes with a diffusion inpainting model; keep every real pixel.
+"""E1b (GPU): fill the panorama's holes with a diffusion inpainting model; keep every real pixel.
 
     python inpaint.py pano.png mask.png out_dir [model]     model: sdxl (default) | flux
 Writes fill-<model>-<seed>.png (full res, real pixels composited back over the generated ones).

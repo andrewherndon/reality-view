@@ -1,6 +1,6 @@
 #!/bin/sh
-# T10c: capture a viewer preset view with holes in magenta (color.png) and packed camera depth (depth.png).
-#   sh tests/t10/capture_view.sh <view> <out_dir>      e.g. chase tests/t10/out/chase
+# E1c: capture a viewer preset view with holes in magenta (color.png) and packed camera depth (depth.png).
+#   sh tests/e1/capture_view.sh <view> <out_dir>      e.g. chase tests/e1/out/chase
 V=$1; OUT=$2; mkdir -p "$OUT"
 CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 U="http://127.0.0.1:8001/tests/t4/viewer/?mesh=tex&clean&holes&view=$V"

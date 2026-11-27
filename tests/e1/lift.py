@@ -1,10 +1,10 @@
-"""T10e: lift a view's inpainted pixels to 3D, anchored to the real geometry at the hole edges.
+"""E1e: lift a view's inpainted pixels to 3D, anchored to the real geometry at the hole edges.
 
 Known depth (viewer depth pass) fixes DA3's scale; the remaining per-pixel mismatch (log ratio) is measured
 around the holes and diffused into them, so filled surfaces meet the real ones without a step.
 Writes <view_dir>/lift.npz and rebuilds tests/t4/viewer/genfill.{json,bin} from every view lifted so far.
 
-    .venv/bin/python tests/t10/lift.py tests/t10/out/chase chase [seed]
+    .venv/bin/python tests/e1/lift.py tests/e1/out/chase chase [seed]
 """
 import glob, json, pathlib, sys
 import numpy as np, cv2

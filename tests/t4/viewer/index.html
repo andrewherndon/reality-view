@@ -47,8 +47,8 @@
     <button data-cloud="">Off</button><button data-cloud="rig9u">VGGT 9</button><button data-cloud="rig12u">VGGT + context</button><button data-cloud="fit9">Ground-fit</button><button data-cloud="da3_12">DA3</button>
   </div>
   <label><input type="checkbox" id="hidebowl"> hide bowl (with a mesh on, the bowl only fills its holes)</label>
-  <label><input type="checkbox" id="genfill" checked> generated fill (T10: inpainted, lifted to 3D)</label>
-  <div id="backdrop" style="margin-top:6px">hole fill: <button data-bd="photos">bowl photos</button><button data-bd="pano">inpainted pano (T10)</button></div>
+  <label><input type="checkbox" id="genfill" checked> generated fill (E1: inpainted, lifted to 3D)</label>
+  <div id="backdrop" style="margin-top:6px">hole fill: <button data-bd="photos">bowl photos</button><button data-bd="pano">inpainted pano (E1)</button></div>
   <div class="lbl">T5 · DA3 mesh (photos on measured depth)</div>
   <div class="row" id="meshes">
     <button data-mesh="">Off</button><button data-mesh="tex">Textured (full-res)</button><button data-mesh="car">Vertex colours</button><button data-mesh="all">+ context shots</button>
@@ -146,7 +146,7 @@ const makeProj = (side) => new THREE.ShaderMaterial({
 // inside of the sky), so from outside the bowl you see through the near wall like a stage set.
 const projMat = makeProj(THREE.FrontSide), skyMat = makeProj(THREE.BackSide);
 
-// T10: inpainted 360° panorama rendered from the textured mesh at PANO_EYE; the bowl shape (measured wall)
+// E1: inpainted 360° panorama rendered from the textured mesh at PANO_EYE; the bowl shape (measured wall)
 // is re-textured from it by direction, so the backdrop shows the same scene as the mesh (no duplicates).
 const PANO_EYE = new THREE.Vector3(0, 0, 1.3);
 let panoMat = null, panoOn = false;
@@ -337,12 +337,12 @@ async function buildTexMat() {
 
 // ---------- T5 depth mesh: one surface per photo, cut at depth jumps ----------
 let meshes = null;
-// camera-space depth (m) packed into RGB as millimetres — for ?depthpass captures (T10 lift)
+// camera-space depth (m) packed into RGB as millimetres — for ?depthpass captures (E1 lift)
 const depthMat = new THREE.ShaderMaterial({ side: THREE.DoubleSide,
   vertexShader: `varying float vz; void main() { vec4 v = modelViewMatrix * vec4(position, 1.); vz = -v.z; gl_Position = projectionMatrix * v; }`,
   fragmentShader: `varying float vz; void main() { float mm = floor(clamp(vz, 0., 16000.) * 1000.);
     gl_FragColor = vec4(floor(mm / 65536.) / 255., mod(floor(mm / 256.), 256.) / 255., mod(mm, 256.) / 255., 1.); }` });
-// T10: generated fill — inpainted chase-view pixels lifted to 3D (tests/t10/lift.py → genfill.{json,bin})
+// E1: generated fill — inpainted chase-view pixels lifted to 3D (tests/e1/lift.py → genfill.{json,bin})
 let genfill = null;
 async function loadGenfill() {
   try {

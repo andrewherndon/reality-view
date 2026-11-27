@@ -1,7 +1,7 @@
 #!/bin/sh
-# T10a: render 6 cube faces (95° fov) of the textured DA3 mesh from the car (holes = magenta) via the viewer.
-#   sh tests/t10/pano_faces.sh <out_dir>     (viewer served on :8001 from the repo root)
-OUT=${1:-tests/t10/out}; mkdir -p "$OUT"
+# E1a: render 6 cube faces (95° fov) of the textured DA3 mesh from the car (holes = magenta) via the viewer.
+#   sh tests/e1/pano_faces.sh <out_dir>     (viewer served on :8001 from the repo root)
+OUT=${1:-tests/e1/out}; mkdir -p "$OUT"
 CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 E="0,0,1.3"
 shot() { "$CH" --headless=new --use-angle=swiftshader --enable-unsafe-swiftshader --window-size=1024,1024 \

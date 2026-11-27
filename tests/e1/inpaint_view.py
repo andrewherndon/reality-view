@@ -1,4 +1,4 @@
-"""T10d (GPU): inpaint a perspective view's holes, then monocular depth (DA3) on the filled image.
+"""E1d (GPU): inpaint a perspective view's holes, then monocular depth (DA3) on the filled image.
 
     python inpaint_view.py color.png mask.png out_dir [sdxl|flux] [seeds]  → fill-<seed>.png, mono-<seed>.npy
 """

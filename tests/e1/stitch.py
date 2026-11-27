@@ -1,8 +1,8 @@
-"""T10a: stitch the 6 cube faces into an equirectangular panorama + hole mask (car frame, eye at E).
+"""E1a: stitch the 6 cube faces into an equirectangular panorama + hole mask (car frame, eye at E).
 
 Pano convention: column 0 = facing -x (behind), centre = +x (forward), left half = +y (driver side);
 row 0 = straight up. Each face was rendered with three.js lookAt (camera looks at target, up vector given).
-    .venv/bin/python tests/t10/stitch.py tests/t10/out   → pano.png, mask.png (white = hole)
+    .venv/bin/python tests/e1/stitch.py tests/e1/out   → pano.png, mask.png (white = hole)
 """
 import sys, numpy as np
 from PIL import Image
