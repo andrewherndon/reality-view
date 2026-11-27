@@ -79,7 +79,15 @@ DA3 cloud — ahead 12.6 m (house ≈ 13 m ✓), driver side 4.5–4.8 m (SUV �
 up as a car side instead of smearing flat; far sectors stay reasonable. VGGT depth (518 px) gave 6–7 m
 everywhere and pulled far things in.
 
+**Depth mesh** (`tests/t5/depth_mesh.py`, viewer "DA3 mesh"; `da3-mesh-car-vs-context.jpg`): each photo's DA3
+depth map as a textured grid mesh, cut where depth jumps >7 %. Best result so far: cars, garage, house and
+trees stand up as solid photo-textured surfaces with no bowl ghosting. Holes remain where no photo saw
+(under/behind the car, between views). Adding the hand-held context shots overlays their own surfaces
+(the SUV from 2 m away) on top — fine for mapping, wrong for a live view.
+
 **Decisions:**
+- **Render path = per-camera depth meshes, not a bowl.** Live: small metric depth model per camera on the
+  Surface GPU → grid mesh → texture with the same frame (cheap: ~36k triangles/camera at 189²).
 - Live rig: **fixed calibrated extrinsics** (measured once, refined by ground-plane fit) — don't solve poses
   per frame; low-overlap car cameras are exactly where learned pose estimation is weakest.
 - Depth for the adaptive bowl: offline DA3 works; live needs a small per-camera metric depth model on the
