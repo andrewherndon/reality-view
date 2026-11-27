@@ -89,8 +89,11 @@ trees stand up as solid photo-textured surfaces with no bowl ghosting. Holes rem
 the same meshes coloured per pixel from the full-res photos, blended across cameras by facing angle and
 distance, with each camera's own DA3 depth map as an occlusion test (a camera can't paint a surface hidden
 behind something nearer). Removes the grey/blurry look (earlier: vertex colours from DA3's 378 px copy, and
-shown in the wrong colour space — fixed). Found: **DA3 centre-cropped every photo — only the middle 76 % of
-the width was reconstructed**; re-running uncropped needs the GPU.
+shown in the wrong colour space — fixed). Found: **DA3 centre-cropped every photo to 378×378** (it crops a
+batch to a common size, and the portrait context shots forced a square). Fix: pad portrait shots to 4:3, run
+at 756 px (L4, 6.8 s for 12 photos, 16.8 GB) → 98 % of each photo's width, 574×756 depth, pose error
+0.22 / 0.34 m (was 0.23 / 0.47). Holes around the car mostly filled, the SUV becomes a solid car
+(`cropped-vs-uncropped.jpg`). 1008 px ran out of memory on the L4 (24 GB).
 
 **Decisions:**
 - **Render path = per-camera depth meshes, not a bowl.** Live: small metric depth model per camera on the

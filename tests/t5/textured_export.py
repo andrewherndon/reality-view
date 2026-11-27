@@ -31,8 +31,8 @@ cams, blobs = [], []
 for i in idx:
     key = by_file[names[i]][0]
     W, H = ImageOps.exif_transpose(Image.open(PHOTOS / names[i])).size
-    n = depth.shape[1]                                     # 378
-    sc = n / min(W, H); ox = (W * sc - n) / 2; oy = (H * sc - n) / 2
+    Hp, Wp = depth.shape[1:]
+    sc = max(Wp / W, Hp / H); ox = (W * sc - Wp) / 2; oy = (H * sc - Hp) / 2   # resize, then centre-crop
     k = K[i]
     cams.append({
         "key": key, "img": f"img/{key}.jpg",
@@ -40,11 +40,11 @@ for i in idx:
         "C": (s * Rm @ centers[i] + tm).tolist(),
         "f": [k[0, 0] / (sc * W), k[1, 1] / (sc * H)],      # normalised to the full photo
         "c": [(k[0, 2] + ox) / (sc * W), (k[1, 2] + oy) / (sc * H)],
-        "crop": [ox / (sc * W), oy / (sc * H), (ox + n) / (sc * W), (oy + n) / (sc * H)],
+        "crop": [ox / (sc * W), oy / (sc * H), (ox + Wp) / (sc * W), (oy + Hp) / (sc * H)],
     })
     blobs.append((depth[i] * s).astype(np.float32))         # camera z in metres
 out = HERE.parents[0] / "t4/viewer/da3tex"
 np.stack(blobs).tofile(f"{out}.bin")
-json.dump({"n": int(n), "cams": cams}, open(f"{out}.json", "w"), indent=1, default=float)
+json.dump({"w": int(Wp), "h": int(Hp), "cams": cams}, open(f"{out}.json", "w"), indent=1, default=float)
 for c in cams:
     print(f"{c['key']:11} centre {np.round(c['C'], 2)}  DA3 saw u {c['crop'][0]:.2f}–{c['crop'][2]:.2f} of the photo")

@@ -8,3 +8,5 @@ tests/t4/viewer/*-cloud.bin
 tests/t4/viewer/*-cloud.json
 tests/t4/viewer/da3mesh.*
 tests/t4/viewer/da3tex.*
+.gpu-ip
+.tmp/

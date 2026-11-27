@@ -248,7 +248,7 @@ async function showCloud(name) {
 let texMat = null;
 async function buildTexMat() {
   const meta = await (await fetch("da3tex.json")).json();
-  const N = meta.cams.length, W = 1600, H = 1200, n = meta.n;
+  const N = meta.cams.length, W = 1600, H = 1200;
   const imgs = await Promise.all(meta.cams.map((c) => new Promise((r) => { const im = new Image(); im.onload = () => r(im); im.src = c.img; })));
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const cx = cv.getContext("2d", { willReadFrequently: true });
@@ -257,7 +257,7 @@ async function buildTexMat() {
   const photos = new THREE.DataArrayTexture(data, W, H, N);
   photos.minFilter = photos.magFilter = THREE.LinearFilter; photos.needsUpdate = true;
   const dep = new Float32Array(await (await fetch("da3tex.bin")).arrayBuffer());
-  const depthTex = new THREE.DataArrayTexture(dep, n, n, N);
+  const depthTex = new THREE.DataArrayTexture(dep, meta.w, meta.h, N);
   depthTex.format = THREE.RedFormat; depthTex.type = THREE.FloatType;
   depthTex.minFilter = depthTex.magFilter = THREE.NearestFilter; depthTex.needsUpdate = true;
   const u = { photos: { value: photos }, depthTex: { value: depthTex }, camR: { value: [] }, camC: { value: [] },

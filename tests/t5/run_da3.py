@@ -8,14 +8,16 @@ import numpy as np
 import torch
 from depth_anything_3.api import DepthAnything3
 
+import os
 photo_dir, out, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+RES = int(os.environ.get("DA3_RES", "504"))
 t0 = time.time()
 model = DepthAnything3.from_pretrained("depth-anything/DA3NESTED-GIANT-LARGE").to("cuda")
 print(f"model loaded in {time.time() - t0:.1f}s")
 paths = [f"{photo_dir}/{n}" for n in names]
-model.inference(paths)                              # warm-up
+model.inference(paths, process_res=RES)             # warm-up
 torch.cuda.synchronize(); t = time.time()
-pred = model.inference(paths)
+pred = model.inference(paths, process_res=RES)
 torch.cuda.synchronize()
 print(f"inference {len(names)} images: {(time.time() - t) * 1000:.0f} ms, peak mem {torch.cuda.max_memory_allocated() / 1e9:.1f} GB")
 depth, K, E = pred.depth, pred.intrinsics, pred.extrinsics          # metres, (N,3,3), (N,3,4) w2c

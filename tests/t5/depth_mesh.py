@@ -13,7 +13,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "t4"))
 from rig import CAMERAS  # noqa: E402
 
-STEP = 2           # grid subsampling (378 → 189 per side)
+import os
+STEP = int(os.environ.get("STEP", "2"))   # grid subsampling
 JUMP = 1.07        # max depth ratio inside a triangle
 MAX_R = 35.0       # m from car centre
 
@@ -35,7 +36,7 @@ for i, n in enumerate(names):
     H, W = Z.shape
     Pc = (s * (Rm @ P.reshape(-1, 3).T)).T + tm
     c = C.reshape(-1, 3).astype(int)
-    ok = ~(c == 255).all(1)                                                     # padding
+    ok = ~(c == 255).all(1) & ~(c < 6).all(1)                                   # padding (white or black)
     ok &= ~((c[:, 0] > 90) & (c[:, 0] > 1.6 * c[:, 1]) & (c[:, 0] > 1.6 * c[:, 2]))  # own red paint
     ok &= np.hypot(Pc[:, 0], Pc[:, 1]) < MAX_R
     ok &= Pc[:, 2] > -0.5
