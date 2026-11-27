@@ -422,8 +422,17 @@ buildBowl(); applyRig(); setView("chase");
 document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 renderer.autoClear = false;
+// redraw only while something is happening (orbiting, clicks, loads) + once a second — idle tabs stay cool
+let busyUntil = 0, lastDraw = 0;
+const poke = () => (busyUntil = performance.now() + 1500);
+controls.addEventListener("change", poke);
+for (const ev of ["pointerdown", "pointermove", "wheel", "click", "input", "keydown"]) addEventListener(ev, poke, { passive: true });
+addEventListener("resize", poke);
 renderer.setAnimationLoop(() => {
+  const now = performance.now();
   if (!window.FIXCAM) controls.update();
+  if (now > busyUntil && now - lastDraw < 1000) return;
+  lastDraw = now;
   if (window.HOLES) bowl.visible = outer.visible = sky.visible = false;
   renderer.clear();
   const bg = [bowl, outer, sky];
