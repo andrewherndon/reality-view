@@ -9,7 +9,26 @@
 | T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
 | T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** Best render: textured per-camera depth meshes. Splats fit training views but streak from the chase view with car cameras only. |
 | T6 Difix realism gap | ✅ Done | Zero-shot Difix is a mild cleanup; Difix+ref adds real realism but hallucinates (grass→pavers, holes→walls). Not demo-ready without fine-tuning (T9); fix coverage with cameras, not inpainting. |
+| T10 Hole inpainting | 🟡 In progress | Panorama inpaint as the hole backdrop works end to end; SDXL quality is patchy → try FLUX Fill, perspective (cube-face) inpainting. |
 | T7 Refiner speed | ✅ Partial | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). T4 (Wavelength-class): 324 ms @512×288 → not live. L4: no AWS capacity. Cloud live path needs L40S-class or a distilled model. |
+
+## T10 — Hole filling by panorama inpainting (2026-11-27)
+
+Goal: fill what no camera saw with plausible content instead of black, without duplicates.
+**Pipeline** (`tests/t10/`): render 6 cube faces of the textured DA3 mesh from the car (eye 1.3 m, holes in
+magenta; viewer `?cam=…&holes`) → stitch an equirect panorama + hole mask (`stitch.py`; 67 % hole — sky above
+the phones' FOV, under the car) → diffusion inpainting on the L4, real pixels composited back (`inpaint.py`)
+→ the viewer re-textures the measured-wall bowl from the panorama by direction and draws it behind the mesh.
+The backdrop now shows the same scene as the mesh (no second copy of the house), and nothing is black.
+
+| Model | time (L4, 2048×1024) | result |
+|---|---|---|
+| SDXL inpainting 0.1 | 66 s load, ~32 s/image | seed 1 usable (autumn trees, sky); flat grey patches remain in thin gaps and at the poles; seed 0 put brick in the sky |
+| FLUX.1 Fill [dev] | — | gated: needs the HF licence accepted |
+
+`t10-pano-backdrop.jpg`: left measured-wall bowl photos, right inpainted panorama (chase / low).
+Limits: equirect distortion near the poles confuses the model; content behind objects as seen from the chase
+camera is still thin; each run invents different content (fine offline, would flicker if re-run live).
 
 ## T6 — Difix realism gap (2026-11-27)
 

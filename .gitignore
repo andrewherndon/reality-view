@@ -11,3 +11,5 @@ tests/t4/viewer/da3tex.*
 .gpu-ip
 .tmp/
 tests/t5/out/splat*/
+tests/t4/viewer/pano-fill.jpg
+tests/t10/out/
