@@ -9,8 +9,30 @@
 | T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
 | T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** Best render: textured per-camera depth meshes. Splats fit training views but streak from the chase view with car cameras only. |
 | T6 Difix realism gap | ✅ Done | Zero-shot Difix is a mild cleanup; Difix+ref adds real realism but hallucinates (grass→pavers, holes→walls). Not demo-ready without fine-tuning (T9); fix coverage with cameras, not inpainting. |
+| E2 Frame cleanup (explore) | ✅ Done | Generic img2img drifts from reality; Difix stays faithful but mild → T9. Bake refinements into textures to dodge per-frame latency. |
 | E1 Hole inpainting (explore) | 🟡 In progress | Panorama-on-bowl fill: wrong by construction. Chase-view inpaint lifted to 3D with anchored depth: works from the chase view and moderate orbits (generated roof sits on the house); needs more viewpoints and a better model. |
-| T7 Refiner speed | ✅ Partial | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). T4 (Wavelength-class): 324 ms @512×288 → not live. L4: no AWS capacity. Cloud live path needs L40S-class or a distilled model. |
+| T7 Refiner speed | ✅ Done | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). L4: 147 ms @512×288 (E2). T4 (Wavelength-class): 324 ms → not live. Cloud live path needs L40S-class or a distilled model. |
+
+## E2 — Whole-frame cleanup of the chase render (exploration, 2026-11-27)
+
+Input: the final chase frame (textured mesh + E1 fill + box car). Each method run warm on the L4
+(`tests/e2/clean_frame.py`, `timings-l4.txt`; `e2-frame-cleanup.jpg`).
+
+| Method | 512×288 | 1024×576 | What it does to the frame |
+|---|---|---|---|
+| Difix, 1 step (zero-shot) | 147 ms | 703 ms | Faithful: sharper ground, cleaner tree blobs and edges; same house, same cars. Mild. |
+| SDXL-Turbo img2img, strength 0.35 | 245 ms | 821 ms | Looks more like a photo but already a different house and SUV |
+| SDXL-Turbo, strength 0.5 | 310 ms | 927 ms | A different street; the red box becomes a stop sign |
+| SDXL 25 steps, 0.30 / 0.45 | — | 2.1 / 2.9 s | Prettier, and further from reality (new house, new trees) |
+| Real-ESRGAN ×4 (sharpness only) | 77 ms from 256×144 | 513 ms from 512×288 | Upscaling, no repair |
+
+- General image generators drift from reality as soon as they're strong enough to help; only the
+  pixel-aligned refiner (Difix) keeps the scene true. Confirms the report's choice. Zero-shot Difix is too
+  mild — it hasn't seen this kind of damage (smears, stretched textures, fill seams) → T9 fine-tune.
+- T7 L4 number (was missing): Difix 147 ms at 512×288 (L40S: 75 ms).
+- Latency: per-frame cleanup only fits the cloud path (~250–450 ms end to end) or a distilled student (T12).
+  A way around per-frame cost: **bake** — refine slowly, project the result back onto the mesh textures
+  (Difix3D+ "distill back"); the live render stays a cheap geometry pass at full fps.
 
 ## E1 — Hole filling by inpainting (exploration, not a report test) (2026-11-27)
 

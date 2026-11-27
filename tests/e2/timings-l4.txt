@@ -1,0 +1,12 @@
+NVIDIA L4
+difix        512x288:    147 ms/frame
+difix        1024x576:    703 ms/frame
+NVIDIA L4
+turbo-s35    512x288:    245 ms/frame
+turbo-s50    512x288:    310 ms/frame
+turbo-s35    1024x576:    821 ms/frame
+turbo-s50    1024x576:    927 ms/frame
+sdxl-s30     1024x576:   2123 ms/frame
+sdxl-s45     1024x576:   2915 ms/frame
+esrgan-x4    256x144:     77 ms/frame
+esrgan-x4    512x288:    513 ms/frame
