@@ -10,9 +10,35 @@
 | T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** Best render: textured per-camera depth meshes. Splats fit training views but streak from the chase view with car cameras only. |
 | T6 Difix realism gap | ✅ Done | Zero-shot Difix is a mild cleanup; Difix+ref adds real realism but hallucinates (grass→pavers, holes→walls). Not demo-ready without fine-tuning (T9); fix coverage with cameras, not inpainting. |
 | **L Layered pipeline (new)** | ✅ Built | Second pipeline in the viewer. Ground/objects/sky handled separately; ground refined by detail transfer from the car's own near field (no generator); stixel objects. Fewer smears than A in every view; zero-shot Difix works far better on L's output than on A's. |
+| **G Pose-conditioned view synthesis (new)** | 🟡 First test | SEVA (Stable Virtual Camera 1.1), zero-shot, 9 posed photos → chase view. Coherent, photographic scene with the right layout (checked against 2 held-out real photos); no smears or holes. Cars become blobs; sky colour off. 15 steps ≈ 50; ~1 min for 3 views on the L4 — offline/teacher tier, not live. |
 | E2 Frame cleanup (explore) | ✅ Done | Generic img2img drifts from reality; Difix stays faithful but mild → T9. Bake refinements into textures to dodge per-frame latency. |
 | E1 Hole inpainting (explore) | 🟡 In progress | Panorama-on-bowl fill: wrong by construction. Chase-view inpaint lifted to 3D with anchored depth: works from the chase view and moderate orbits (generated roof sits on the house); needs more viewpoints and a better model. |
 | T7 Refiner speed | ✅ Done | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). L4: 147 ms @512×288 (E2). T4 (Wavelength-class): 324 ms → not live. Cloud live path needs L40S-class or a distilled model. |
+
+## G — Pose-conditioned view synthesis (2026-11-28)
+
+Instead of reprojecting pixels through hand-built geometry and patching the rest, give a model trained on large
+multi-view datasets the 9 photos *with their poses* and ask for the image at the chase pose. Model: Stable Virtual
+Camera (SEVA 1.1, ~1.3B, `stabilityai/stable-virtual-camera`), zero-shot, `img2img` task, 768×576, cfg 3
+(`tests/g_seva/`: `make_scene.py` builds the scene folder from DA3's joint poses; `run_seva.sh` on the GPU box).
+Setup notes: SEVA's VAE repo (`stabilityai/stable-diffusion-2-1-base`) is gone from HF → `sd2-community` mirror;
+with 9 inputs SEVA switches to its semi-dense mode and crashes in `img2img` → `--num_input_semi_dense 100`.
+
+**Faithfulness check:** the two real 15-ft-back context photos are held out and rendered at their DA3 poses
+(`figures/seva-vs-real-and-A.jpg`, real | SEVA, plus A vs SEVA chase).
+- Right: house, garage, fence, driveway, lawn, tree line all where they are in the real photo; a coherent full roof;
+  photographic driveway and leaf-covered lawn; no smears, no holes, no black.
+- Wrong: cars. The white SUV (seen only from the side, close) becomes a melted white blob; our own car (its paint is in
+  every photo) a red blob. The sky is blue (from the dash photo) where the real one was overcast. A second house
+  appears top-right in the chase view.
+
+**Speed (L4, 3 targets, 21-frame window):** 4.3 s per step; 50 steps 3.5 min, 15 steps 64 s with ~the same result,
+6 steps blurry (`figures/seva-steps-50-15-6.jpg`), + ~35 s model load. Far from live: a one/few-step distilled
+student would be needed (multi-day training), or G used only where per-place latency is fine.
+
+**Reading:** G is the first pipeline whose chase view looks like a photo of the right place. Its weakness (nearby
+vehicles) is exactly where A's geometry is strongest, and A's weakness (everything unseen: roof, sky, grazing ground)
+is where G is strongest.
 
 ## L — Layered pipeline (2026-11-28)
 

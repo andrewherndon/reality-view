@@ -39,6 +39,8 @@ def load(photo_w=1600, level=True):
     ma, mb = src.mean(0), dst.mean(0); A, B = src - ma, dst - mb
     U, S, Vt = np.linalg.svd(B.T @ A / len(A)); D = np.eye(3); D[2, 2] = np.sign(np.linalg.det(U @ Vt))
     Rm = U @ D @ Vt; s = (S * np.diag(D)).sum() / (A ** 2).sum() * len(A); tm = mb - s * Rm @ ma
+    global ALIGN
+    ALIGN = {"R": Rm, "s": s, "t": tm, "npz": d, "names": names}   # DA3 frame → car frame (similarity)
     cams = []
     for i in idx:
         c = Cam()
