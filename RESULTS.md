@@ -39,6 +39,17 @@ and from these cameras they don't.** With the chase view fixed, cleanup can live
 2D fill conditioned on the frame → Fixer); lifting to 3D is only a debugging aid. A's own cross-camera disagreement
 (24 cm median) still leaves faint doubles that only better geometry fixes.
 
+**S — screen-space pipeline (Compare stage 6; `tests/screen/`, `figures/screen-space-pipeline.jpg`).** Everything on the
+chase frame itself: A's camera pixels at the chase camera (37 % holes; 12 % of the frame below 0.7× screen resolution =
+the streaks) → pass 1: SDXL inpainting of the holes, conditioned on the frame + the real car photos via IP-Adapter
+(scale 0.6) + an automatic prompt built from the segmentation classes (no hand-written scene description) → pass 2:
+streaky regions regenerated at strength 0.45 → Fixer (t 250). L4: 11.7 s + 6.0 s + ~0.2 s at 1344×768.
+- Cars, garage, house stay exactly where A's pixels are — no doubled Civic/SUV (cf. stages 4/5).
+- Holes become a coherent house, porch side and trees; the IP-Adapter carries the real colours (brick, autumn trees).
+  Seeds differ in what they invent left of the house (seed 0: a beige neighbouring house; seed 1: house continued).
+- Pass 2 is weak (strength 0.45 mostly keeps the streaks' structure); Fixer does more for the streaks than pass 2.
+- Remaining: grey tree-leak blobs top-right (A's own pixels, high-resolution so untouched), a smear seam under our car.
+
 **Fixer on A** (`tests/fixer/`, zero-shot, 1024 px, ~0.22 s/frame on the L4 from the warm-up rate;
 `figures/fixer-on-A-stages.jpg`). Clear, faithful improvement on every stage: radial ground streaks become leaf
 texture, SUV and garage sharpen, tree smears clean up; nothing invented, holes stay holes (it repairs, it doesn't

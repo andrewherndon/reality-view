@@ -8,7 +8,7 @@
   :root { --bg: #0d0f12; --panel: rgba(18, 21, 26, 0.88); --line: #2a2f37; --text: #e9ecf1; --mute: #9aa3af; --accent: #ef5a24; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; }
-  #panel { position: fixed; top: 12px; left: 12px; width: 270px; padding: 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(8px); }
+  #panel { z-index: 2; position: fixed; top: 12px; left: 12px; width: 270px; padding: 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(8px); }
   #panel h1 { font-size: 15px; margin: 0 0 2px; }
   #panel p { margin: 0 0 10px; color: var(--mute); font-size: 12px; }
   .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
@@ -38,13 +38,14 @@
     </div>
     <div class="lbl">Stage (same ingredients in both)</div>
     <div class="row" id="cstages">
-      <button data-stage="1">1 · camera pixels</button><button data-stage="2">2 · + fill, no generator</button><button data-stage="3">3 · + SDXL fill (E1)</button><button data-stage="4">4 · + G fill (view synthesis)</button><button data-stage="5">5 · G-first (A only where sharp)</button>
+      <button data-stage="1">1 · camera pixels</button><button data-stage="2">2 · + fill, no generator</button><button data-stage="3">3 · + SDXL fill (E1)</button><button data-stage="4">4 · + G fill (view synthesis)</button><button data-stage="5">5 · G-first (A only where sharp)</button><button data-stage="6">6 · S: screen-space 2D (chase only)</button>
     </div>
     <div class="desc" id="cdesc"></div>
+    <div id="s2dbox" style="display:none"><div class="lbl">2D chase frame</div><div class="row" id="s2dbtns"></div></div>
     <div class="lbl">Pipeline</div>
     <label><input type="checkbox" id="cmpL"> show L instead of A &nbsp;<kbd>space</kbd></label>
     <label><input type="checkbox" id="cmpSplit"> side by side (A left, L right)</label>
-    <div class="desc">Keys: <kbd>space</kbd> flip A/L · <kbd>1</kbd>–<kbd>5</kbd> stage · <kbd>s</kbd> split · <kbd>h</kbd> hide panel. Camera is shared, so orbit and flip.</div>
+    <div class="desc">Keys: <kbd>space</kbd> flip A/L · <kbd>1</kbd>–<kbd>6</kbd> stage (in 6, <kbd>space</kbd> cycles the 2D frames) · <kbd>s</kbd> split · <kbd>h</kbd> hide panel. Camera is shared, so orbit and flip.</div>
   </div>
   <div id="tab-all">
   <div class="lbl">Pipeline</div>
@@ -94,7 +95,7 @@
   </div>
   </div>
 </div>
-<div class="cmplab" id="labA"></div><div class="cmplab" id="labL"></div>
+<img id="s2d" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#0d0f12;display:none;z-index:0"><div class="cmplab" id="labA"></div><div class="cmplab" id="labL"></div>
 <div id="help">drag: orbit · right-drag / two fingers: pan · scroll: zoom</div>
 
 <pre id="dbg" style="position:fixed;right:8px;top:8px;max-width:50vw;color:#f88;font-size:11px;white-space:pre-wrap"></pre>
@@ -547,6 +548,9 @@ const STAGES = {
   2: { name: "+ fill without a generator",
        A: "+ bowl backdrop: the photos projected onto a DA3-measured wall + sky dome, behind the mesh.",
        L: "+ ground filled by detail transfer (near-field texture of the same material) + sky / far-field panorama." },
+  6: { name: "S: screen-space (2D frame, chase view only)",
+       A: "A's chase frame (camera pixels) → holes inpainted in 2D conditioned on the frame itself + the real car photos (IP-Adapter) + an automatic prompt from segmentation → low-resolution (streaky) regions regenerated at strength 0.45 → Fixer. Nothing is re-projected, so nothing can land in the wrong place. Fixed chase camera: orbiting doesn't apply.",
+       L: "(2D frames, not a pipeline toggle: use the buttons below)" },
   5: { name: "G-first: A only where it saw sharply",
        A: "G's chase render everywhere, except where A's best camera saw the surface at ≥ screen resolution (house front, garage, fence, SUV side, mid ground): those keep A's real pixels. Built for the chase view.",
        L: "(not built for L: L shows stage 2 here)" },
@@ -580,6 +584,16 @@ function setVis(p) {                                // synchronous: which object
   L.objs.forEach((m) => (m.visible = true));
   if (L.genfill) L.genfill.visible = !A && s === 3;
 }
+const S2D = [["S-fixer-s1", "S + Fixer (seed 1)"], ["S-fixer-s0", "S + Fixer (seed 0)"], ["S-nofixer-s0", "S, no Fixer (seed 0)"], ["A3", "A stage 3 (SDXL fill, 3D), same camera"]];
+let s2dSel = 0;
+function showS2D() {
+  const on = CMP.on && CMP.stage === 6, im = document.getElementById("s2d");
+  im.style.display = on ? "block" : "none"; document.getElementById("s2dbox").style.display = on ? "" : "none";
+  if (on) im.src = `screen/${S2D[s2dSel][0]}.png`;
+  document.querySelectorAll("#s2dbtns button").forEach((b, i) => (b.dataset.on = i === s2dSel));
+  document.getElementById("labA").textContent = on ? `stage 6 · ${S2D[s2dSel][1]}` : document.getElementById("labA").textContent;
+}
+S2D.forEach(([k, t], i) => { const b = document.createElement("button"); b.textContent = t; b.onclick = () => { s2dSel = i; showS2D(); }; document.getElementById("s2dbtns").appendChild(b); });
 function updateCompareUI() {
   document.querySelectorAll("#cstages button").forEach((b) => (b.dataset.on = +b.dataset.stage === CMP.stage));
   document.getElementById("cmpL").checked = CMP.pipe === "L"; document.getElementById("cmpSplit").checked = CMP.split;
@@ -588,6 +602,9 @@ function updateCompareUI() {
   const la = document.getElementById("labA"), ll = document.getElementById("labL");
   la.style.display = ll.style.display = CMP.on ? "block" : "none";
   la.textContent = `A · depth mesh — stage ${CMP.stage}: ${st.name}`; ll.textContent = `L · layered — stage ${CMP.stage}: ${st.name}${lMissing ? " (no L fill yet)" : ""}`;
+  if (CMP.stage === 6) { CMP.split = false; CMP.pipe = "A"; document.getElementById("cmpSplit").checked = false; document.getElementById("cmpL").checked = false;
+    la.style.display = "block"; ll.style.display = "none"; la.style.left = "300px"; la.style.zIndex = 3; showS2D(); poke(); return; }
+  showS2D();
   if (CMP.split) { la.style.left = "300px"; la.style.right = ""; ll.style.left = ""; ll.style.right = "12px"; }
   else { const one = CMP.pipe === "A" ? la : ll, other = CMP.pipe === "A" ? ll : la;
          other.style.display = "none"; one.style.left = "300px"; one.style.right = ""; }
@@ -609,8 +626,10 @@ document.getElementById("cmpL").onchange = (e) => { CMP.pipe = e.target.checked 
 document.getElementById("cmpSplit").onchange = (e) => { CMP.split = e.target.checked; updateCompareUI(); };
 addEventListener("keydown", (e) => {
   if (!CMP.on || e.target.tagName === "INPUT" && e.target.type === "range") return;
+  if (e.code === "Space" && CMP.stage === 6) { e.preventDefault(); s2dSel = (s2dSel + 1) % S2D.length; showS2D(); return; }
   if (e.code === "Space") { e.preventDefault(); CMP.pipe = CMP.pipe === "A" ? "L" : "A"; updateCompareUI(); }
-  else if (["1", "2", "3", "4", "5"].includes(e.key)) { CMP.stage = +e.key; updateCompareUI(); }
+  else if (CMP.stage === 6 && e.code === "Space") { }
+  else if (["1", "2", "3", "4", "5", "6"].includes(e.key)) { CMP.stage = +e.key; updateCompareUI(); }
   else if (e.key === "s") { CMP.split = !CMP.split; updateCompareUI(); }
   else if (e.key === "h") { const pn = document.getElementById("panel"); pn.style.display = pn.style.display === "none" ? "" : "none"; }
 });
@@ -666,6 +685,8 @@ buildBowl(); applyRig(); setView("chase");
   if (q.has("depthpass")) window.DEPTHPASS = true;
   if (q.has("qualpass")) window.QUALPASS = true;      // A's resolution ratio (red = ratio / 4) for the G-first blend
   if (q.has("holes")) { window.HOLES = true; scene.background = new THREE.Color(1, 0, 1); carGroup.visible = frusta.visible = false; }
+  // car only on magenta, for compositing the car onto 2D (screen-space) outputs
+  if (q.has("caronly")) { window.CARONLY = true; scene.background = new THREE.Color(1, 0, 1); frusta.visible = false; }
   if (q.get("wall")) { state.wall = q.get("wall"); buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === state.wall)); } }
 document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
@@ -683,6 +704,7 @@ renderer.setAnimationLoop(() => {
   if (now > busyUntil && now - lastDraw < 1000) return;
   lastDraw = now;
   if (window.HOLES) bowl.visible = outer.visible = sky.visible = false;
+  if (window.CARONLY) scene.children.forEach((o) => { if (o !== carGroup && !o.isLight) o.visible = false; });
   if (CMP.on && CMP.ready && CMP.split) {                         // A left, L right, one shared camera
     const W = innerWidth, H = innerHeight, asp = camera.aspect;
     camera.aspect = W / 2 / H; camera.updateProjectionMatrix(); renderer.setScissorTest(true);
