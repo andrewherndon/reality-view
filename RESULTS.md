@@ -39,6 +39,19 @@ and from these cameras they don't.** With the chase view fixed, cleanup can live
 2D fill conditioned on the frame → Fixer); lifting to 3D is only a debugging aid. A's own cross-camera disagreement
 (24 cm median) still leaves faint doubles that only better geometry fixes.
 
+**C — GEN3C (`tests/gen3c/`, `figures/gen3c-chase-vs-S.jpg`; Compare stage 6, first 2D frame).** NVIDIA's 3D-cache +
+Cosmos-7B video diffusion, zero-shot, on the L40S (g6e.2xlarge, full offload, 41 GB GPU / 35 GB RAM). Input: 2 key
+frames — the dash photo above the hood (DA3 depth) and A's camera-pixels chase render (depth pass, hole mask) —
+and a 121-frame path dash → chase, held at the chase pose; the last frame is the result. 17.3 min for 121 frames
+(no prompt, guidance 1). Setup: conda env per INSTALL.md + 3 fixes (MoGe's install upgraded huggingface-hub/numpy →
+pinned back; apex `list[int]` annotation → `List[int]`; weights via hf_transfer, no T5: `--disable_prompt_encoder`).
+- Most photographic frame of any pipeline: whole cars with clean bodies, a complete house and porch side, sharp
+  bushes, a believable lawn. Aligned to A: median 1 px between A's edges and GEN3C's (it is conditioned on A's own
+  render — the frame-conditioned rule holds).
+- Invents more than S: the SUV becomes a different, smaller white car; a shed/tent appears far left; the
+  basketball hoop becomes a bare post. Ground keeps some of A's streak structure (it follows the cache).
+- Upper bound / teacher, not a live path: minutes per clip; a live version is a distilled causal student.
+
 **S — screen-space pipeline (Compare stage 6; `tests/screen/`, `figures/screen-space-pipeline.jpg`).** Everything on the
 chase frame itself: A's camera pixels at the chase camera (37 % holes; 12 % of the frame below 0.7× screen resolution =
 the streaks) → pass 1: SDXL inpainting of the holes, conditioned on the frame + the real car photos via IP-Adapter

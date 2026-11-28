@@ -584,7 +584,7 @@ function setVis(p) {                                // synchronous: which object
   L.objs.forEach((m) => (m.visible = true));
   if (L.genfill) L.genfill.visible = !A && s === 3;
 }
-const S2D = [["S-fixer-s1", "S + Fixer (seed 1)"], ["S-fixer-s0", "S + Fixer (seed 0)"], ["S-nofixer-s0", "S, no Fixer (seed 0)"], ["A3", "A stage 3 (SDXL fill, 3D), same camera"]];
+const S2D = [["GEN3C", "GEN3C (3D cache + video diffusion)"], ["S-fixer-s1", "S + Fixer (seed 1)"], ["S-fixer-s0", "S + Fixer (seed 0)"], ["S-nofixer-s0", "S, no Fixer (seed 0)"], ["A3", "A stage 3 (SDXL fill, 3D), same camera"]];
 let s2dSel = 0;
 function showS2D() {
   const on = CMP.on && CMP.stage === 6, im = document.getElementById("s2d");
