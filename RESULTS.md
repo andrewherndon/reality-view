@@ -58,6 +58,18 @@ L's remaining damage is mostly softness, which a one-step fixer is trained for; 
 invents a little (a fence in the right-hand bushes, posts where a power-line streak was). Live only via the cloud
 (L40S 75 ms @512×288) or a distilled student.
 
+**Compare tab + E1 on L (2026-11-28).** Viewer opens on **Compare A ⇄ L**: one shared camera, a stage ladder
+with the same ingredients in both (1 camera pixels only · 2 + fill without a generator · 3 + generated fill), flip with
+<kbd>space</kbd> or split side by side (`?stage=2&cmp=L&split`). `stages-1-2-3-A-vs-L.jpg`:
+- At stage 1 both pipelines cut the house off at the same place — nothing above the phones' field of view. A's
+  full roof in the default view was E1's SDXL fill, not geometry.
+- E1 on L (same prompt, model, seeds as A's E1; holes = everything L doesn't draw at stage 2: unseen sky, beyond
+  the 16 m ground; `stage3-A-vs-L-with-e1.jpg`): seed 2 continues the real gable into a full roof; the fill also
+  adds a neighbouring house top-right. 4 × 15 s inpaint + DA3 on the L4; lift band residual 16 % (A's: 7 %) — the hole
+  edges in L run along stixel cards and the sky, not a continuous mesh.
+- Both fills only hold near the chase view they were painted from: from low/context views L's lifted roof becomes
+  floating shards, A's leaves black gaps. Multi-view fills (or a fill in world space) are needed either way.
+
 **Decisions / next:**
 - L is the better live geometry pass: fewer artifacts with no generator, and every expensive step is per
   place (ground texture, exemplars), not per frame. The per-frame ML is segmentation (+ small depth).

@@ -64,7 +64,8 @@ pos, col, tri, base = [], [], [], 0
 for p in sorted(glob.glob(str(pathlib.Path(D).parent / "*/lift.npz"))):
     L = np.load(p); pos.append(L["pos"]); col.append(L["col"]); tri.append(L["tri"] + base); base += len(L["pos"])
 pos, col, tri = np.concatenate(pos), np.concatenate(col), np.concatenate(tri).astype(np.uint32)
-out = pathlib.Path(__file__).resolve().parents[1] / "t4/viewer/genfill"
+import os
+out = os.environ.get("GENFILL_OUT") or pathlib.Path(__file__).resolve().parents[1] / "t4/viewer/genfill"   # pipeline L: tests/t4/viewer/layered/genfill
 with open(f"{out}.bin", "wb") as fh:
     fh.write(pos.tobytes()); fh.write(tri.tobytes()); fh.write(col.tobytes())
 json.dump({"nv": int(len(pos)), "ni": int(tri.size)}, open(f"{out}.json", "w"))

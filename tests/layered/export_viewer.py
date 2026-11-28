@@ -12,7 +12,7 @@ m = json.load(open(OUT / "ground/meta.json"))
 H = np.load(OUT / "ground/height.npy")
 bev = np.asarray(Image.open(OUT / "ground/bev.png")).copy()
 cov = np.asarray(Image.open(OUT / "ground/cover.png")) > 0
-bev[~cov] = (28, 30, 36)                                   # unseen ground: same dark grey as the viewer's holes
+bev[~cov] = (13, 15, 18)                                   # unseen ground: the viewer's background colour (as A's holes)
 Image.fromarray(bev).save(o / "ground-raw.jpg", quality=92)
 tex = {"raw": "ground-raw.jpg"}
 for name in ["refined"]:          # (bev-sdxl.png: failed generator fill, ±20 m grid — figure only)

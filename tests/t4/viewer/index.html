@@ -17,12 +17,36 @@
   button[data-on="true"] { background: var(--accent); border-color: var(--accent); }
   input[type=range] { width: 100%; }
   label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .tabs { display: flex; gap: 4px; margin: 6px 0 4px; }
+  .tabs button { flex: 1; }
+  .desc { font-size: 12px; color: var(--mute); margin: 4px 0; }
+  .desc b { color: var(--text); font-weight: 600; }
+  #panel { max-height: calc(100vh - 70px); overflow-y: auto; }
+  .cmplab { position: fixed; top: 12px; padding: 5px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; pointer-events: none; display: none; }
+  kbd { background: #222832; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11px; }
   #help { position: fixed; bottom: 12px; left: 12px; color: var(--mute); font-size: 12px; background: var(--panel); padding: 6px 10px; border-radius: 8px; }
 </style>
 </head>
 <body>
 <div id="panel">
   <h1>Reality View viewer</h1>
+  <div class="tabs" id="tabs"><button data-tab="compare">Compare A ⇄ L</button><button data-tab="all">All settings</button></div>
+  <div id="tab-compare" style="display:none">
+    <div class="lbl">View</div>
+    <div class="row" id="cviews">
+      <button data-view="chase">Chase</button><button data-view="top">Top</button><button data-view="context">Your photo</button><button data-view="low">Low</button>
+    </div>
+    <div class="lbl">Stage (same ingredients in both)</div>
+    <div class="row" id="cstages">
+      <button data-stage="1">1 · camera pixels</button><button data-stage="2">2 · + fill, no generator</button><button data-stage="3">3 · + generated fill</button>
+    </div>
+    <div class="desc" id="cdesc"></div>
+    <div class="lbl">Pipeline</div>
+    <label><input type="checkbox" id="cmpL"> show L instead of A &nbsp;<kbd>space</kbd></label>
+    <label><input type="checkbox" id="cmpSplit"> side by side (A left, L right)</label>
+    <div class="desc">Keys: <kbd>space</kbd> flip A/L · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> stage · <kbd>s</kbd> split · <kbd>h</kbd> hide panel. Camera is shared, so orbit and flip.</div>
+  </div>
+  <div id="tab-all">
   <div class="lbl">Pipeline</div>
   <div class="row" id="pipes">
     <button data-pipe="A">A · depth mesh + E1</button><button data-pipe="L">L · layered</button>
@@ -68,7 +92,9 @@
     <button data-mesh="">Off</button><button data-mesh="tex">Textured (full-res)</button><button data-mesh="car">Vertex colours</button><button data-mesh="all">+ context shots</button>
   </div>
   </div>
+  </div>
 </div>
+<div class="cmplab" id="labA"></div><div class="cmplab" id="labL"></div>
 <div id="help">drag: orbit · right-drag / two fingers: pan · scroll: zoom</div>
 
 <pre id="dbg" style="position:fixed;right:8px;top:8px;max-width:50vw;color:#f88;font-size:11px;white-space:pre-wrap"></pre>
@@ -252,7 +278,7 @@ const VIEWS = {
 function setView(v) {
   const p = VIEWS[v]; camera.position.set(...p.pos); controls.target.set(...p.target);
   camera.fov = p.fov; camera.updateProjectionMatrix(); controls.update();
-  document.querySelectorAll("#views button").forEach((b) => (b.dataset.on = b.dataset.view === v));
+  document.querySelectorAll("#views button, #cviews button").forEach((b) => (b.dataset.on = b.dataset.view === v));
 }
 function applyRig() {
   names.forEach((n, i) => (uniforms.camOn.value[i] = cfg.rigs[state.rig].includes(n) ? 1 : 0));
@@ -460,6 +486,8 @@ async function loadLayered() {
   box.onclick = (e) => e.target.dataset.gt && setGroundTex(e.target.dataset.gt);
   setGroundTex(new URLSearchParams(location.search).get("ground") || (L.groundTex.refined ? "refined" : "raw"));
   await loadObjects(new URLSearchParams(location.search).get("objs") === "pixel" ? "objects-pixel" : "objects");
+  if (window.HOLES) L.env.visible = false;                 // E1 captures: unseen = magenta
+  if (window.DEPTHPASS) L.ground.material = depthMat;
   poke();
 }
 // objects: one card mesh per camera, textured by that camera's photo, gain-matched to the ground mosaic
@@ -478,7 +506,7 @@ async function loadObjects(name) {
     if (!photoTex[p.img]) { const t = await tl.loadAsync(p.img); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; photoTex[p.img] = t; }
     const m = new THREE.MeshBasicMaterial({ map: photoTex[p.img], side: THREE.DoubleSide });
     m.color.setRGB(...p.gain.map((v) => Math.pow(v, 2.2)));
-    const mesh = new THREE.Mesh(geo, m); mesh.visible = document.getElementById("lobj").checked; L.objs.push(mesh); L.group.add(mesh);
+    const mesh = new THREE.Mesh(geo, window.DEPTHPASS ? depthMat : m); mesh.visible = document.getElementById("lobj").checked; L.objs.push(mesh); L.group.add(mesh);
   }
   document.querySelectorAll("#lobjs button").forEach((b) => (b.dataset.on = b.dataset.objs === name));
   poke();
@@ -506,8 +534,94 @@ document.getElementById("lobjs").onclick = (e) => e.target.dataset.objs && loadO
 document.getElementById("lobj").onchange = (e) => { L.objs.forEach((m) => (m.visible = e.target.checked)); poke(); };
 document.getElementById("lenv").onchange = (e) => { if (L.env) L.env.visible = e.target.checked; poke(); };
 
+// ---------- Compare tab: same stage, same camera, flip or split between A and L ----------
+const STAGES = {
+  1: { name: "camera pixels only",
+       A: "DA3 depth mesh per photo, full-res photos blended across cameras. Holes stay dark.",
+       L: "Ground mosaic from ground pixels only + stixel object cards. Holes stay dark." },
+  2: { name: "+ fill without a generator",
+       A: "+ bowl backdrop: the photos projected onto a DA3-measured wall + sky dome, behind the mesh.",
+       L: "+ ground filled by detail transfer (near-field texture of the same material) + sky / far-field panorama." },
+  3: { name: "+ generated fill",
+       A: "+ E1: chase view inpainted by SDXL, lifted into 3D on real depth.",
+       L: "+ E1 on L (chase view inpainted, lifted into 3D)." },
+};
+const CMP = { on: false, stage: 2, pipe: "A", split: false, ready: false };
+async function ensureCompare() {
+  if (CMP.ready) return;
+  await showMesh("tex"); await loadLayered(); if (!genfill) await loadGenfill(); await loadLGenfill();
+  CMP.ready = true; updateCompareUI(); poke();
+}
+function setVis(p) {                                // synchronous: which objects draw for pipeline p at CMP.stage
+  const s = CMP.stage, A = p === "A";
+  frusta.visible = false; if (cloud) cloud.visible = false;
+  if (meshes) { meshes.car.visible = A; meshes.ctx.visible = false; if (texMat) meshes.car.material = texMat; }
+  bowl.visible = outer.visible = sky.visible = A && s >= 2;
+  if (A && s >= 2) { bowl.material = outer.material = projMat; sky.material = skyMat; }
+  if (genfill) genfill.visible = A && s >= 3;
+  L.group.visible = !A;
+  if (L.ground) L.ground.material.map = L.groundTex[s >= 2 && L.groundTex.refined ? "refined" : "raw"];
+  if (L.env) L.env.visible = s >= 2;
+  L.objs.forEach((m) => (m.visible = true));
+  if (L.genfill) L.genfill.visible = !A && s >= 3;
+}
+function updateCompareUI() {
+  document.querySelectorAll("#cstages button").forEach((b) => (b.dataset.on = +b.dataset.stage === CMP.stage));
+  document.getElementById("cmpL").checked = CMP.pipe === "L"; document.getElementById("cmpSplit").checked = CMP.split;
+  const st = STAGES[CMP.stage], lMissing = CMP.stage === 3 && !L.genfill;
+  document.getElementById("cdesc").innerHTML = `<b>A</b> — ${st.A}<br><b>L</b> — ${st.L}${lMissing ? " <i>(not built yet: L shows stage 2 here)</i>" : ""}`;
+  const la = document.getElementById("labA"), ll = document.getElementById("labL");
+  la.style.display = ll.style.display = CMP.on ? "block" : "none";
+  la.textContent = `A · depth mesh — stage ${CMP.stage}: ${st.name}`; ll.textContent = `L · layered — stage ${CMP.stage}: ${st.name}${lMissing ? " (no L fill yet)" : ""}`;
+  if (CMP.split) { la.style.left = "300px"; la.style.right = ""; ll.style.left = ""; ll.style.right = "12px"; }
+  else { const one = CMP.pipe === "A" ? la : ll, other = CMP.pipe === "A" ? ll : la;
+         other.style.display = "none"; one.style.left = "300px"; one.style.right = ""; }
+  poke();
+}
+async function setTab(t) {
+  document.querySelectorAll("#tabs button").forEach((b) => (b.dataset.on = b.dataset.tab === t));
+  document.getElementById("tab-compare").style.display = t === "compare" ? "" : "none";
+  document.getElementById("tab-all").style.display = t === "compare" ? "none" : "";
+  CMP.on = t === "compare";
+  if (CMP.on) await ensureCompare();
+  else { const on = document.querySelector('#pipes button[data-on="true"]'); await setPipe(on ? on.dataset.pipe : "A"); }
+  updateCompareUI();
+}
+document.getElementById("tabs").onclick = (e) => e.target.dataset.tab && setTab(e.target.dataset.tab);
+document.getElementById("cviews").onclick = (e) => e.target.dataset.view && setView(e.target.dataset.view);
+document.getElementById("cstages").onclick = (e) => { if (e.target.dataset.stage) { CMP.stage = +e.target.dataset.stage; updateCompareUI(); } };
+document.getElementById("cmpL").onchange = (e) => { CMP.pipe = e.target.checked ? "L" : "A"; updateCompareUI(); };
+document.getElementById("cmpSplit").onchange = (e) => { CMP.split = e.target.checked; updateCompareUI(); };
+addEventListener("keydown", (e) => {
+  if (!CMP.on || e.target.tagName === "INPUT" && e.target.type === "range") return;
+  if (e.code === "Space") { e.preventDefault(); CMP.pipe = CMP.pipe === "A" ? "L" : "A"; updateCompareUI(); }
+  else if (["1", "2", "3"].includes(e.key)) { CMP.stage = +e.key; updateCompareUI(); }
+  else if (e.key === "s") { CMP.split = !CMP.split; updateCompareUI(); }
+  else if (e.key === "h") { const pn = document.getElementById("panel"); pn.style.display = pn.style.display === "none" ? "" : "none"; }
+});
+// L's own generated fill (E1 on L): tests/layered/e1 → layered/genfill.{json,bin}
+async function loadLGenfill() {
+  try {
+    const meta = await (await fetch("layered/genfill.json", { cache: "no-store" })).json();
+    const buf = await (await fetch("layered/genfill.bin", { cache: "no-store" })).arrayBuffer();
+    const pos = new Float32Array(buf, 0, meta.nv * 3), idx = new Uint32Array(buf, meta.nv * 12, meta.ni);
+    const c8 = new Uint8Array(buf, meta.nv * 12 + meta.ni * 4, meta.nv * 3);
+    const col = new Float32Array(c8.length); for (let i = 0; i < c8.length; i++) col[i] = Math.pow(c8[i] / 255, 2.2);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    L.genfill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    L.genfill.visible = false; L.group.add(L.genfill);
+  } catch (e) { /* not built yet */ }
+}
+
 buildBowl(); applyRig(); setView("chase");
 { const q = new URLSearchParams(location.search);
+  const explore = ["pipe", "mesh", "cloud", "cam", "holes"].some((k) => q.has(k)) || q.get("tab") === "all";
+  if (q.get("stage")) CMP.stage = +q.get("stage");
+  if (q.get("cmp") === "L") CMP.pipe = "L";
+  if (q.has("split")) CMP.split = true;
+  setTab(explore ? "all" : "compare");
   if (q.get("pipe")) setPipe(q.get("pipe")); else document.querySelector('#pipes [data-pipe="A"]').dataset.on = true;
   if (q.get("cloud")) showCloud(q.get("cloud"));
   if (q.get("mesh")) showMesh(q.get("mesh"));
@@ -538,6 +652,17 @@ renderer.setAnimationLoop(() => {
   if (now > busyUntil && now - lastDraw < 1000) return;
   lastDraw = now;
   if (window.HOLES) bowl.visible = outer.visible = sky.visible = false;
+  if (CMP.on && CMP.ready && CMP.split) {                         // A left, L right, one shared camera
+    const W = innerWidth, H = innerHeight, asp = camera.aspect;
+    camera.aspect = W / 2 / H; camera.updateProjectionMatrix(); renderer.setScissorTest(true);
+    [["A", 0], ["L", W / 2]].forEach(([p, x]) => { setVis(p); renderer.setViewport(x, 0, W / 2, H); renderer.setScissor(x, 0, W / 2, H); draw(); });
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); camera.aspect = asp; camera.updateProjectionMatrix();
+  } else {
+    if (CMP.on && CMP.ready) setVis(CMP.pipe);
+    draw();
+  }
+});
+function draw() {
   renderer.clear();
   const bg = [bowl, outer, sky];
   if (meshes && meshes.car.visible && bowl.visible) {            // two passes: bowl backdrop, then everything else on top
@@ -547,7 +672,7 @@ renderer.setAnimationLoop(() => {
     const back = scene.background; scene.background = null;    // else three.js repaints it over pass 1
     renderer.render(scene, camera); bg.forEach((o) => (o.visible = true)); scene.background = back;
   } else renderer.render(scene, camera);
-});
+}
 </script>
 </body>
 </html>
