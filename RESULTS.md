@@ -36,6 +36,16 @@ with 9 inputs SEVA switches to its semi-dense mode and crashes in `img2img` → 
 6 steps blurry (`figures/seva-steps-50-15-6.jpg`), + ~35 s model load. Far from live: a one/few-step distilled
 student would be needed (multi-day training), or G used only where per-place latency is fine.
 
+**A + G (stage 4 in the Compare tab).** G renders the chase camera (85° vertical fov, 4:3, so the lifted layer covers a
+16:10 window; 50 steps, 4.1 min on the L4); its pixels fill only A's holes (40 % of the frame: roof, sky, left of the
+house, tree gaps, under our car), DA3 depth on the composite, lifted with E1's `lift.py` anchored to A's real depth
+(band residual 17 %). `figures/A-stage1-3-4-and-G.jpg`:
+- vs SDXL fill (stage 3): no duplicated SUV rear (E1 drew a second SUV back on the left; G's fill keeps the SUV compact),
+  the house continues left coherently (porch, wall), tree gaps get tree texture instead of grey blobs.
+- Still A underneath: the ground streaks and stretched SUV side are A's own pixels, which stage 4 never replaces;
+  the roof edge shows a faint double where G's roof meets A's.
+- G alone is still the most photo-like frame; A + G keeps more real detail (garage contents, fence, SUV side).
+
 **Reading:** G is the first pipeline whose chase view looks like a photo of the right place. Its weakness (nearby
 vehicles) is exactly where A's geometry is strongest, and A's weakness (everything unseen: roof, sky, grazing ground)
 is where G is strongest.

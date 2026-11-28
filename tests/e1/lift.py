@@ -11,7 +11,7 @@ import numpy as np, cv2
 from PIL import Image
 
 VIEWS = {"chase": ([-9.1, 0, 4.5], [0.5, 0, 0.4], 70), "low": ([-6, 3.5, 1.4], [0, 0, 0.6], 70),
-         "top": ([0.01, 0, 22], [0, 0, 0], 70)}
+         "top": ([0.01, 0, 22], [0, 0, 0], 70), "chase85": ([-9.1, 0, 4.5], [0.5, 0, 0.4], 85)}
 D, V = sys.argv[1], sys.argv[2]; SEED = sys.argv[3] if len(sys.argv) > 3 else "0"
 STEP, FAR = 2, 150.0
 rgb = np.asarray(Image.open(f"{D}/fill-{SEED}.png").convert("RGB"))

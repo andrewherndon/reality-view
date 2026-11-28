@@ -13,7 +13,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "layered"))
 import common
 
 W, H = 768, 576
-OUT = pathlib.Path(__file__).resolve().parent / "scene"; (OUT / "images").mkdir(parents=True, exist_ok=True)
+import argparse
+ap = argparse.ArgumentParser(); ap.add_argument("--name", default="scene"); ap.add_argument("--fov", type=float, default=70)
+ap.add_argument("--no_context", action="store_true", help="chase target only")
+args = ap.parse_args()
+OUT = pathlib.Path(__file__).resolve().parent / args.name; (OUT / "images").mkdir(parents=True, exist_ok=True)
 (OUT / "gt").mkdir(exist_ok=True)
 cams = common.load(level=False)
 A = common.ALIGN; d = A["npz"]; names = A["names"]
@@ -31,7 +35,7 @@ for i, c in enumerate(cams):
 
 # held-out real views: the context photos (portrait; DA3 saw them padded to 4:3 and stretched)
 E, K, depth = d["extrinsic"], d["intrinsic"], d["depth"]; Hp, Wp = depth.shape[1:]
-for nm in ["15-ft-back-context.jpg", "15-ft-back-driver-context.jpg"]:
+for nm in ([] if args.no_context else ["15-ft-back-context.jpg", "15-ft-back-driver-context.jpg"]):
     k = names.index(nm)
     photo = ImageOps.exif_transpose(Image.open(common.ROOT / "photos" / nm)).convert("RGB")
     Wf, Hf = photo.size
@@ -50,9 +54,9 @@ for nm in ["15-ft-back-context.jpg", "15-ft-back-driver-context.jpg"]:
 eye, tgt = np.array([-9.1, 0, 4.5]), np.array([0.5, 0, 0.4])
 f = tgt - eye; f /= np.linalg.norm(f); r = np.cross(f, [0, 0, 1.0]); r /= np.linalg.norm(r); u = np.cross(r, f)
 Rc2car = np.stack([r, -u, f], 1)                              # OpenCV: x right, y down, z forward
-fl = H / 2 / np.tan(np.radians(35))
+fl = H / 2 / np.tan(np.radians(args.fov / 2))
 frames.append({"file_path": None, "transform_matrix": gl_c2w(Rc2car, eye), "fl_x": fl, "fl_y": fl,
-               "cx": W / 2, "cy": H / 2, "w": W, "h": H, "name": "chase"})
+               "cx": W / 2, "cy": H / 2, "w": W, "h": H, "name": f"chase{args.fov:g}"})
 json.dump({"frames": frames}, open(OUT / "transforms.json", "w"), indent=1, default=float)
 n = len(cams)
 json.dump({"train_ids": list(range(n)), "test_ids": list(range(n, len(frames)))}, open(OUT / f"train_test_split_{n}.json", "w"))
