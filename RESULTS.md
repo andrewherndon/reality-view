@@ -15,6 +15,24 @@
 | E1 Hole inpainting (explore) | 🟡 In progress | Panorama-on-bowl fill: wrong by construction. Chase-view inpaint lifted to 3D with anchored depth: works from the chase view and moderate orbits (generated roof sits on the house); needs more viewpoints and a better model. |
 | T7 Refiner speed | ✅ Done | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). L4: 147 ms @512×288 (E2). T4 (Wavelength-class): 324 ms → not live. Cloud live path needs L40S-class or a distilled model. |
 
+## Research round 2: GEN3C, Fixer, DA3 Gaussians (2026-11-28)
+
+Shortlist from a literature/model search (sources in the session notes): GEN3C (NVIDIA, 3D cache → camera-controlled
+video diffusion), NVIDIA Fixer (Cosmos single-step successor of Difix), DA3's feed-forward Gaussian head,
+multi-image editing (Qwen-Image-Edit). Skipped: Lyra (single image, H100), FreeVS (lane-shift driving, roof cams),
+TrajectoryCrafter (monocular video input). Account: P-instance quota 0 (no A100/H100 without a quota increase);
+G quota 32 vCPU → L40S g6e.2xlarge (g6e.4xlarge had no capacity in any AZ).
+
+**D — DA3 Gaussian head** (`tests/da3gs/`, DA3-GIANT `infer_gs=True` on the 9 photos, 5 s; renders 30–60 ms on the L4;
+`figures/da3gs-vs-A.jpg`). No holes anywhere, but fog: semi-transparent blur over everything, the SUV a ghost,
+even re-rendering an input camera is soft. Trained for denser, inward views. Rejected.
+
+**Fixer on A** (`tests/fixer/`, zero-shot, 1024 px, ~0.22 s/frame on the L4 from the warm-up rate;
+`figures/fixer-on-A-stages.jpg`). Clear, faithful improvement on every stage: radial ground streaks become leaf
+texture, SUV and garage sharpen, tree smears clean up; nothing invented, holes stay holes (it repairs, it doesn't
+fill). Best: Fixer (t = 250) on stage 3 (A + SDXL fill). Much stronger than zero-shot Difix was on A (E2). A
+per-frame refiner in the cloud at L4/L40S speed — the first candidate for a live quality pass.
+
 ## Car cameras only (2026-11-28)
 
 Until now every pipeline's geometry came from DA3 run on 12 photos — the 9 car photos **plus the 3 context shots**.
