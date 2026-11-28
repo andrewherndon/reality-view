@@ -22,7 +22,21 @@
 </head>
 <body>
 <div id="panel">
-  <h1>T4 bowl render</h1>
+  <h1>Reality View viewer</h1>
+  <div class="lbl">Pipeline</div>
+  <div class="row" id="pipes">
+    <button data-pipe="A">A · depth mesh + E1</button><button data-pipe="L">L · layered</button>
+  </div>
+  <div id="lpanel" style="display:none">
+    <p>Ground: top-down mosaic of ground pixels only, on a heightfield. Objects: semantic depth cards placed by ground contact. Sky: panorama at infinity.</p>
+    <div class="lbl">Ground texture</div>
+    <div class="row" id="lground"></div>
+    <div class="lbl">Objects</div>
+    <div class="row" id="lobjs"><button data-objs="objects">stixels (vertical)</button><button data-objs="objects-pixel">per-pixel depth</button></div>
+    <label><input type="checkbox" id="lobj" checked> objects</label>
+    <label><input type="checkbox" id="lenv" checked> sky / far field</label>
+  </div>
+  <div id="apanel">
   <p>Phone photos projected onto ground + wall. Red box = car.</p>
   <div class="lbl">View</div>
   <div class="row" id="views">
@@ -52,6 +66,7 @@
   <div class="lbl">T5 · DA3 mesh (photos on measured depth)</div>
   <div class="row" id="meshes">
     <button data-mesh="">Off</button><button data-mesh="tex">Textured (full-res)</button><button data-mesh="car">Vertex colours</button><button data-mesh="all">+ context shots</button>
+  </div>
   </div>
 </div>
 <div id="help">drag: orbit · right-drag / two fingers: pan · scroll: zoom</div>
@@ -403,8 +418,97 @@ document.getElementById("genfill").onchange = (e) => { if (genfill) genfill.visi
 document.getElementById("backdrop").onclick = async (e) => { if (!e.target.dataset.bd) return; if (!panoMat) await loadPano(); setBackdrop(e.target.dataset.bd === "pano"); };
 document.getElementById("hidebowl").onchange = (e) => { const v = !e.target.checked; bowl.visible = outer.visible = sky.visible = v; };
 
+// ---------- Pipeline L: layered scene (tests/layered/) ----------
+const L = { group: new THREE.Group(), loaded: false, ground: null, groundTex: {}, env: null, objs: [] };
+L.group.visible = false; scene.add(L.group);
+async function loadLayered() {
+  if (L.loaded) return; L.loaded = true;
+  const tl = new THREE.TextureLoader();
+  const srgb = (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t; };
+  // sky / far field at infinity: a sphere that follows the camera, looked up by direction
+  const envTex = await tl.loadAsync("layered/env.jpg"); envTex.colorSpace = THREE.NoColorSpace;
+  L.env = new THREE.Mesh(new THREE.SphereGeometry(900, 64, 32), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, uniforms: { env: { value: envTex } },
+    vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform sampler2D env; varying vec3 vW;
+      void main(){ vec3 d = normalize(vW - cameraPosition);
+        vec2 uv = vec2(0.5 - atan(d.y, d.x) / 6.2831853, 0.5 + asin(clamp(d.z, -1., 1.)) / 3.1415927);
+        gl_FragColor = vec4(texture2D(env, uv).rgb, 1.); }` }));
+  L.env.renderOrder = -10; L.env.frustumCulled = false; L.env.onBeforeRender = (r, s, cam) => L.env.position.copy(cam.position);
+  L.group.add(L.env);
+  // ground: heightfield grid, BEV texture (row 0 = +x ahead, col 0 = +y left)
+  const g = await (await fetch("layered/ground.json", { cache: "no-store" })).json();
+  const E = g.ext, NG = 200, hN = g.n;
+  const hAt = (x, y) => {                                   // bilinear in the 1 m height grid
+    const fi = Math.min(Math.max((x + E) / g.cell - 0.5, 0), hN - 1.001), fj = Math.min(Math.max((y + E) / g.cell - 0.5, 0), hN - 1.001);
+    const i = Math.floor(fi), j = Math.floor(fj), a = fi - i, b = fj - j, H = g.height;
+    return (H[i * hN + j] * (1 - b) + H[i * hN + j + 1] * b) * (1 - a) + (H[(i + 1) * hN + j] * (1 - b) + H[(i + 1) * hN + j + 1] * b) * a;
+  };
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= NG; i++) for (let j = 0; j <= NG; j++) {
+    const x = -E + 2 * E * i / NG, y = -E + 2 * E * j / NG;
+    pos.push(x, y, hAt(x, y)); uv.push((E - y) / (2 * E), (x + E) / (2 * E));
+  }
+  for (let i = 0; i < NG; i++) for (let j = 0; j < NG; j++) { const a = i * (NG + 1) + j, b = a + 1, c = a + NG + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
+  const gg = new THREE.BufferGeometry(); gg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  gg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); gg.setIndex(idx);
+  for (const [k, f] of Object.entries(g.tex)) L.groundTex[k] = srgb(await tl.loadAsync("layered/" + f + "?v=" + Date.now()));
+  L.ground = new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ map: L.groundTex.refined || L.groundTex.raw, side: THREE.DoubleSide }));
+  L.group.add(L.ground);
+  const box = document.getElementById("lground");
+  Object.keys(g.tex).forEach((k) => { const b = document.createElement("button"); b.textContent = k; b.dataset.gt = k; box.appendChild(b); });
+  box.onclick = (e) => e.target.dataset.gt && setGroundTex(e.target.dataset.gt);
+  setGroundTex(new URLSearchParams(location.search).get("ground") || (L.groundTex.refined ? "refined" : "raw"));
+  await loadObjects(new URLSearchParams(location.search).get("objs") === "pixel" ? "objects-pixel" : "objects");
+  poke();
+}
+// objects: one card mesh per camera, textured by that camera's photo, gain-matched to the ground mosaic
+const photoTex = {};
+async function loadObjects(name) {
+  L.objs.forEach((m) => { L.group.remove(m); m.geometry.dispose(); }); L.objs = [];
+  const tl = new THREE.TextureLoader();
+  const meta = await (await fetch(`layered/${name}.json`, { cache: "no-store" })).json();
+  const buf = await (await fetch(`layered/${name}.bin`, { cache: "no-store" })).arrayBuffer();
+  const P = new Float32Array(buf, 0, meta.nv * 3), UV = new Float32Array(buf, meta.nv * 12, meta.nv * 2);
+  const I = new Uint32Array(buf, meta.nv * 20, meta.ni);
+  const uvf = new Float32Array(UV.length); for (let i = 0; i < UV.length; i += 2) { uvf[i] = UV[i]; uvf[i + 1] = 1 - UV[i + 1]; }
+  for (const p of meta.parts) {
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(P, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uvf, 2)); geo.setIndex(new THREE.BufferAttribute(I.slice(p.first, p.first + p.count), 1));
+    if (!photoTex[p.img]) { const t = await tl.loadAsync(p.img); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; photoTex[p.img] = t; }
+    const m = new THREE.MeshBasicMaterial({ map: photoTex[p.img], side: THREE.DoubleSide });
+    m.color.setRGB(...p.gain.map((v) => Math.pow(v, 2.2)));
+    const mesh = new THREE.Mesh(geo, m); mesh.visible = document.getElementById("lobj").checked; L.objs.push(mesh); L.group.add(mesh);
+  }
+  document.querySelectorAll("#lobjs button").forEach((b) => (b.dataset.on = b.dataset.objs === name));
+  poke();
+}
+function setGroundTex(k) {
+  if (!L.groundTex[k]) return; L.ground.material.map = L.groundTex[k]; L.ground.material.needsUpdate = true;
+  document.querySelectorAll("#lground button").forEach((b) => (b.dataset.on = b.dataset.gt === k)); poke();
+}
+async function setPipe(p) {
+  document.querySelectorAll("#pipes button").forEach((b) => (b.dataset.on = b.dataset.pipe === p));
+  document.getElementById("lpanel").style.display = p === "L" ? "" : "none";
+  document.getElementById("apanel").style.display = p === "L" ? "none" : "";
+  if (p === "L") {
+    await showMesh(""); showCloud(""); if (genfill) genfill.visible = false;
+    bowl.visible = outer.visible = sky.visible = false; frusta.visible = false;
+    await loadLayered(); L.group.visible = true;
+  } else {
+    L.group.visible = false; bowl.visible = outer.visible = sky.visible = true;
+    frusta.visible = document.getElementById("frusta").checked;
+  }
+  poke();
+}
+document.getElementById("pipes").onclick = (e) => e.target.dataset.pipe && setPipe(e.target.dataset.pipe);
+document.getElementById("lobjs").onclick = (e) => e.target.dataset.objs && loadObjects(e.target.dataset.objs);
+document.getElementById("lobj").onchange = (e) => { L.objs.forEach((m) => (m.visible = e.target.checked)); poke(); };
+document.getElementById("lenv").onchange = (e) => { if (L.env) L.env.visible = e.target.checked; poke(); };
+
 buildBowl(); applyRig(); setView("chase");
 { const q = new URLSearchParams(location.search);
+  if (q.get("pipe")) setPipe(q.get("pipe")); else document.querySelector('#pipes [data-pipe="A"]').dataset.on = true;
   if (q.get("cloud")) showCloud(q.get("cloud"));
   if (q.get("mesh")) showMesh(q.get("mesh"));
   if (q.has("hidebowl")) { document.getElementById("hidebowl").checked = true; bowl.visible = outer.visible = sky.visible = false; }
@@ -424,7 +528,7 @@ addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; cam
 renderer.autoClear = false;
 // redraw only while something is happening (orbiting, clicks, loads) + once a second — idle tabs stay cool
 let busyUntil = 0, lastDraw = 0;
-const poke = () => (busyUntil = performance.now() + 1500);
+function poke() { busyUntil = performance.now() + 1500; }
 controls.addEventListener("change", poke);
 for (const ev of ["pointerdown", "pointermove", "wheel", "click", "input", "keydown"]) addEventListener(ev, poke, { passive: true });
 addEventListener("resize", poke);

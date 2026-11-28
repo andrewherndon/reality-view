@@ -9,9 +9,64 @@
 | T4 Bowl render | ✅ Done (baseline) | Bowl works near the car; tall nearby objects smear and far ground streaks → needs measured depth (T5). Fixed wall beats hand-tuned per-azimuth. Real fisheyes must be ≥170° (phone 106° leaves corner gaps). |
 | T5 Learned depth | ✅ Done | DA3 (offline) gives usable poses + metric depth; a DA3-measured wall fixes nearby-object smear. Learned models are cloud/offline only; live rig uses fixed calibrated poses. **Always apply EXIF orientation.** Best render: textured per-camera depth meshes. Splats fit training views but streak from the chase view with car cameras only. |
 | T6 Difix realism gap | ✅ Done | Zero-shot Difix is a mild cleanup; Difix+ref adds real realism but hallucinates (grass→pavers, holes→walls). Not demo-ready without fine-tuning (T9); fix coverage with cameras, not inpainting. |
+| **L Layered pipeline (new)** | ✅ Built | Second pipeline in the viewer. Ground/objects/sky handled separately; ground refined by detail transfer from the car's own near field (no generator); stixel objects. Fewer smears than A in every view; zero-shot Difix works far better on L's output than on A's. |
 | E2 Frame cleanup (explore) | ✅ Done | Generic img2img drifts from reality; Difix stays faithful but mild → T9. Bake refinements into textures to dodge per-frame latency. |
 | E1 Hole inpainting (explore) | 🟡 In progress | Panorama-on-bowl fill: wrong by construction. Chase-view inpaint lifted to 3D with anchored depth: works from the chase view and moderate orbits (generated roof sits on the house); needs more viewpoints and a better model. |
 | T7 Refiner speed | ✅ Done | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). L4: 147 ms @512×288 (E2). T4 (Wavelength-class): 324 ms → not live. Cloud live path needs L40S-class or a distilled model. |
+
+## L — Layered pipeline (2026-11-28)
+
+A second pipeline, built from the same 9 photos (`tests/layered/`, README there; viewer **Pipeline → L**).
+Figures: `tests/layered/figures/` — `chase-A-vs-L-vs-polish.jpg`, `orbit-top-A-vs-L.jpg`, `ground-bev-stages.jpg`.
+
+**Idea:** A treats every pixel the same (depth mesh + projective texture), so wheels, trunks and grazing
+ground all stretch into radial smears. L splits each photo by meaning and gives each layer its own model:
+- **Segmentation** (ADE20K, Mask2Former-L; L4 42 ms/img; live candidate SegFormer-B0 6.7 ms for 4 cams):
+  clean on all 9 photos; the ego car comes out as "car" for free.
+- **Ground = one surface, top-down texture.** Each camera levelled to its own ground fit (cameras disagreed by
+  1–30 cm in height; after: ±1–2 cm near the car). 1 cm/texel over ±16 m on a 1 m heightfield (the yard rises
+  ~0.3 m to the right). Only ground pixels paint it; each texel from the camera with the best worst-direction
+  resolution (projection Jacobian), mip-filtered; per-camera gains 0.85–1.37 (phone auto-exposure). Coverage 39 %,
+  28 % of that at true 1 cm detail — the rest is grazing.
+- **Ground refinement — detail transfer, not generation.** Low frequencies = what the cameras saw, blurred to
+  3× the geometric footprint (the phone's processing is softer than geometry says); high frequencies = patches
+  quilted from ground of the same material seen sharply right next to the car (≥ 150 px/m), luminance-matched.
+  Sharp texels are kept untouched. 15 s numpy; a detail-texture shader live. Every texture element is real
+  ground from this place; nothing new can appear.
+  - Rejected first: SDXL differential diffusion on the top-down map (per-texel strength from resolution,
+    11.8 s on the L4). With most of the canvas free it composed a new yard — green lawn, borders, a roof.
+    Same lesson as E2, now in top-down space.
+- **Objects = depth cards** cut at semantic boundaries as well as depth jumps; each object re-scaled so its bottom
+  sits on the ground where it touches it (corrections 0.97–1.14× of DA3) — what will let a small live depth
+  model work. Non-vehicles as **stixels** (one horizontal distance per image column, median-smoothed): hedges,
+  walls and trees stand up instead of smearing; vehicles keep per-pixel depth.
+- **Sky / far field:** panorama at infinity from sky + far pixels (8 % of the upper hemisphere seen), smooth fill;
+  below the horizon the ground ring's colour per direction.
+
+| | A (depth mesh + E1) | L (layered) |
+|---|---|---|
+| Ground | radial streaks; holes beside objects | continuous, no streaks; all ±16 m filled with real-material texture; softer than A's sharpest spots |
+| SUV / cars | stretched rear, wheels smeared onto lawn | solid, wheels on the ground; unseen sides still missing |
+| Trees, hedges | blobs, sky holes | cut against the sky, vertical (stixels); crowns still ragged |
+| Top / orbit views | spikes, black voids | clean plan view; no voids |
+| Sky / horizon | inpainted (E1) | blue/overcast fill; flat tan "far ground" band where nothing stands at the horizon |
+| Generator in the loop | SDXL inpaint (E1), per place | none |
+
+**Per-frame polish:** zero-shot Difix on L's frames (`difix_frames.py`, 1024×576, L4 0.86 s) is a much bigger
+improvement than on A's (E2): the ground becomes photographic leaf litter, the SUV sharpens, sky blobs vanish.
+L's remaining damage is mostly softness, which a one-step fixer is trained for; A's smears weren't. It still
+invents a little (a fence in the right-hand bushes, posts where a power-line streak was). Live only via the cloud
+(L40S 75 ms @512×288) or a distilled student.
+
+**Decisions / next:**
+- L is the better live geometry pass: fewer artifacts with no generator, and every expensive step is per
+  place (ground texture, exemplars), not per frame. The per-frame ML is segmentation (+ small depth).
+- Moving car (not testable with stills): the ground map accumulates — ground under/behind the car was seen
+  seconds earlier at full resolution, and the near-field exemplar refreshes continuously.
+- Bake Difix outputs back into the ground texture (world space) instead of per frame, to get the polish
+  without per-frame cost or flicker.
+- Unseen sides of cars: amodal completion (image→3D for detected vehicles), the remaining big gap.
+- Horizon: a far-field band from the far pixels the cameras did see, instead of flat ground colour.
 
 ## E2 — Whole-frame cleanup of the chase render (exploration, 2026-11-27)
 

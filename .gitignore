@@ -15,3 +15,7 @@ tests/t4/viewer/pano-fill.jpg
 tests/e1/out/
 tests/t4/viewer/genfill.*
 tests/e2/out/
+tests/layered/out/ground/
+tests/layered/out/cap*/
+tests/layered/out/difix/
+tests/t4/viewer/layered/
