@@ -27,6 +27,18 @@ G quota 32 vCPU → L40S g6e.2xlarge (g6e.4xlarge had no capacity in any AZ).
 `figures/da3gs-vs-A.jpg`). No holes anywhere, but fog: semi-transparent blur over everything, the SUV a ghost,
 even re-rendering an input camera is soft. Trained for denser, inward views. Rejected.
 
+**Why fills land in the wrong place (2026-11-28, after review).** In stages 4/5 the Civic and SUV appear twice,
+offset. Overlay of A's camera pixels and SEVA's render at the identical chase camera
+(`tests/g_seva/figures/why-the-civic-doubles.jpg`): SEVA's whole scene sits larger and lower, as if closer — its own
+estimate of scene depth from 9 low photos differs from DA3's. Pasting its pixels into A's holes puts a second Civic
+next to A's. The 3D lift is not the cause (it follows the chase rays, so from the chase view it reproduces the 2D
+fill exactly). Stage 3 lines up because SDXL inpainting is conditioned on A's own chase frame: it continues A's
+pixels by construction. **Rule: generators conditioned pixel-for-pixel on the rendered chase frame (inpainting, Fixer)
+stay aligned; generators that synthesise their own view (SEVA, DA3-GS) must independently agree with A's geometry,
+and from these cameras they don't.** With the chase view fixed, cleanup can live entirely in screen space (render A →
+2D fill conditioned on the frame → Fixer); lifting to 3D is only a debugging aid. A's own cross-camera disagreement
+(24 cm median) still leaves faint doubles that only better geometry fixes.
+
 **Fixer on A** (`tests/fixer/`, zero-shot, 1024 px, ~0.22 s/frame on the L4 from the warm-up rate;
 `figures/fixer-on-A-stages.jpg`). Clear, faithful improvement on every stage: radial ground streaks become leaf
 texture, SUV and garage sharpen, tree smears clean up; nothing invented, holes stay holes (it repairs, it doesn't
