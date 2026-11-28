@@ -38,13 +38,13 @@
     </div>
     <div class="lbl">Stage (same ingredients in both)</div>
     <div class="row" id="cstages">
-      <button data-stage="1">1 · camera pixels</button><button data-stage="2">2 · + fill, no generator</button><button data-stage="3">3 · + SDXL fill (E1)</button><button data-stage="4">4 · + G fill (view synthesis)</button>
+      <button data-stage="1">1 · camera pixels</button><button data-stage="2">2 · + fill, no generator</button><button data-stage="3">3 · + SDXL fill (E1)</button><button data-stage="4">4 · + G fill (view synthesis)</button><button data-stage="5">5 · G-first (A only where sharp)</button>
     </div>
     <div class="desc" id="cdesc"></div>
     <div class="lbl">Pipeline</div>
     <label><input type="checkbox" id="cmpL"> show L instead of A &nbsp;<kbd>space</kbd></label>
     <label><input type="checkbox" id="cmpSplit"> side by side (A left, L right)</label>
-    <div class="desc">Keys: <kbd>space</kbd> flip A/L · <kbd>1</kbd>–<kbd>4</kbd> stage · <kbd>s</kbd> split · <kbd>h</kbd> hide panel. Camera is shared, so orbit and flip.</div>
+    <div class="desc">Keys: <kbd>space</kbd> flip A/L · <kbd>1</kbd>–<kbd>5</kbd> stage · <kbd>s</kbd> split · <kbd>h</kbd> hide panel. Camera is shared, so orbit and flip.</div>
   </div>
   <div id="tab-all">
   <div class="lbl">Pipeline</div>
@@ -330,7 +330,8 @@ async function buildTexMat() {
   depthTex.format = THREE.RedFormat; depthTex.type = THREE.FloatType;
   depthTex.minFilter = depthTex.magFilter = THREE.NearestFilter; depthTex.needsUpdate = true;
   const u = { photos: { value: photos }, depthTex: { value: depthTex }, camR: { value: [] }, camC: { value: [] },
-              camF: { value: [] }, camCc: { value: [] }, camCrop: { value: [] }, dashIdx: { value: -1 } };
+              camF: { value: [] }, camCc: { value: [] }, camCrop: { value: [] }, dashIdx: { value: -1 },
+              qual: { value: window.QUALPASS ? 1 : 0 }, viewF: { value: 1 } };
   meta.cams.forEach((c, i) => {
     const R = c.R; u.camR.value[i] = new THREE.Matrix3().set(R[0][0], R[0][1], R[0][2], R[1][0], R[1][1], R[1][2], R[2][0], R[2][1], R[2][2]);
     u.camC.value[i] = new THREE.Vector3(...c.C); u.camF.value[i] = new THREE.Vector2(...c.f);
@@ -345,12 +346,14 @@ async function buildTexMat() {
       #define NC ${N}
       uniform sampler2DArray photos; uniform sampler2DArray depthTex;
       uniform mat3 camR[NC]; uniform vec3 camC[NC]; uniform vec2 camF[NC]; uniform vec2 camCc[NC]; uniform vec4 camCrop[NC];
-      uniform int dashIdx;
+      uniform int dashIdx; uniform float qual; uniform float viewF;
       in vec3 vW;
       out vec4 outColor;
       void main(){
         vec3 nrm = normalize(cross(dFdx(vW), dFdy(vW)));
-        vec3 acc = vec3(0.); float ws = 0.;
+        vec3 acc = vec3(0.); float ws = 0.; float best = 0.;
+        vec3 toEye = cameraPosition - vW; float dv = length(toEye);
+        float screenPxM = viewF * max(abs(dot(nrm, toEye / dv)), 0.05) / dv;   // screen px per metre of surface
         for (int i = 0; i < NC; i++) {
           vec3 pc = camR[i] * (vW - camC[i]);
           if (pc.z < 0.05) continue;
@@ -367,9 +370,11 @@ async function buildTexMat() {
           float facing = abs(dot(nrm, normalize(camC[i] - vW)));
           float edge = clamp(1.25 - length((uv - 0.5) * 2.), 0., 1.);
           float w = vis * facing * facing * edge * edge / (pc.z * pc.z);           // closer, more head-on views win
+          if (vis > 0.5) best = max(best, camF[i].x * 1600. * max(facing, 0.05) / pc.z);   // source px per metre
           acc += c * w; ws += w;
         }
         if (ws < 1e-8) discard;
+        if (qual > 0.5) { float r = best / screenPxM; outColor = vec4(clamp(r / 4., 0., 1.), 0., 0., 1.); return; }
         outColor = vec4(acc / ws, 1.);
       }`,
     glslVersion: THREE.GLSL3,
@@ -411,7 +416,7 @@ async function showMesh(mode) {
     const idx = new Uint32Array(buf, meta.nv * 12, meta.ni);
     const col8 = new Uint8Array(buf, meta.nv * 12 + meta.ni * 4, meta.nv * 3);
     const col = new Float32Array(col8.length); for (let i = 0; i < col8.length; i++) col[i] = Math.pow(col8[i] / 255, 2.2);
-    const split = meta.parts.find((p) => p.name.startsWith("15-ft")).first;
+    const ctxPart = meta.parts.find((p) => p.name.startsWith("15-ft")), split = ctxPart ? ctxPart.first : meta.ni;   // car cameras only: no context part
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const make = (a, b) => {
       const g = new THREE.BufferGeometry();
@@ -542,6 +547,9 @@ const STAGES = {
   2: { name: "+ fill without a generator",
        A: "+ bowl backdrop: the photos projected onto a DA3-measured wall + sky dome, behind the mesh.",
        L: "+ ground filled by detail transfer (near-field texture of the same material) + sky / far-field panorama." },
+  5: { name: "G-first: A only where it saw sharply",
+       A: "G's chase render everywhere, except where A's best camera saw the surface at ≥ screen resolution (house front, garage, fence, SUV side, mid ground): those keep A's real pixels. Built for the chase view.",
+       L: "(not built for L: L shows stage 2 here)" },
   4: { name: "+ G fill (view synthesis)",
        A: "+ G: SEVA renders the chase view from the 9 posed photos; its pixels fill A's holes only, lifted into 3D on A's real depth.",
        L: "(no G fill for L yet: L shows stage 2 here)" },
@@ -554,6 +562,7 @@ async function ensureCompare() {
   if (CMP.ready) return;
   await showMesh("tex"); await loadLayered(); if (!genfill) await loadGenfill(); await loadLGenfill();
   L.gfillA = await loadFillMesh("genfill-g"); if (L.gfillA) { L.gfillA.visible = false; scene.add(L.gfillA); }
+  L.gfirstA = await loadFillMesh("genfill-gfirst"); if (L.gfirstA) { L.gfirstA.visible = false; scene.add(L.gfirstA); }
   CMP.ready = true; updateCompareUI(); poke();
 }
 function setVis(p) {                                // synchronous: which objects draw for pipeline p at CMP.stage
@@ -564,6 +573,7 @@ function setVis(p) {                                // synchronous: which object
   if (A && s >= 2) { bowl.material = outer.material = projMat; sky.material = skyMat; }
   if (genfill) genfill.visible = A && s === 3;
   if (L.gfillA) L.gfillA.visible = A && s === 4;
+  if (L.gfirstA) L.gfirstA.visible = A && s === 5;
   L.group.visible = !A;
   if (L.ground) L.ground.material.map = L.groundTex[s >= 2 && L.groundTex.refined ? "refined" : "raw"];
   if (L.env) L.env.visible = s >= 2;
@@ -573,7 +583,7 @@ function setVis(p) {                                // synchronous: which object
 function updateCompareUI() {
   document.querySelectorAll("#cstages button").forEach((b) => (b.dataset.on = +b.dataset.stage === CMP.stage));
   document.getElementById("cmpL").checked = CMP.pipe === "L"; document.getElementById("cmpSplit").checked = CMP.split;
-  const st = STAGES[CMP.stage], lMissing = (CMP.stage === 3 && !L.genfill) || CMP.stage === 4;
+  const st = STAGES[CMP.stage], lMissing = (CMP.stage === 3 && !L.genfill) || CMP.stage >= 4;
   document.getElementById("cdesc").innerHTML = `<b>A</b> — ${st.A}<br><b>L</b> — ${st.L}${lMissing && CMP.stage === 3 ? " <i>(not built yet: L shows stage 2 here)</i>" : ""}`;
   const la = document.getElementById("labA"), ll = document.getElementById("labL");
   la.style.display = ll.style.display = CMP.on ? "block" : "none";
@@ -600,7 +610,7 @@ document.getElementById("cmpSplit").onchange = (e) => { CMP.split = e.target.che
 addEventListener("keydown", (e) => {
   if (!CMP.on || e.target.tagName === "INPUT" && e.target.type === "range") return;
   if (e.code === "Space") { e.preventDefault(); CMP.pipe = CMP.pipe === "A" ? "L" : "A"; updateCompareUI(); }
-  else if (["1", "2", "3", "4"].includes(e.key)) { CMP.stage = +e.key; updateCompareUI(); }
+  else if (["1", "2", "3", "4", "5"].includes(e.key)) { CMP.stage = +e.key; updateCompareUI(); }
   else if (e.key === "s") { CMP.split = !CMP.split; updateCompareUI(); }
   else if (e.key === "h") { const pn = document.getElementById("panel"); pn.style.display = pn.style.display === "none" ? "" : "none"; }
 });
@@ -654,6 +664,7 @@ buildBowl(); applyRig(); setView("chase");
     camera.fov = c[6]; camera.updateProjectionMatrix(); camera.lookAt(c[3], c[4], c[5]);
   }
   if (q.has("depthpass")) window.DEPTHPASS = true;
+  if (q.has("qualpass")) window.QUALPASS = true;      // A's resolution ratio (red = ratio / 4) for the G-first blend
   if (q.has("holes")) { window.HOLES = true; scene.background = new THREE.Color(1, 0, 1); carGroup.visible = frusta.visible = false; }
   if (q.get("wall")) { state.wall = q.get("wall"); buildBowl(); document.querySelectorAll("#walls button").forEach((b) => (b.dataset.on = b.dataset.wall === state.wall)); } }
 document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
@@ -667,6 +678,7 @@ for (const ev of ["pointerdown", "pointermove", "wheel", "click", "input", "keyd
 addEventListener("resize", poke);
 renderer.setAnimationLoop(() => {
   const now = performance.now();
+  if (texMat) texMat.uniforms.viewF.value = innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   if (!window.FIXCAM) controls.update();
   if (now > busyUntil && now - lastDraw < 1000) return;
   lastDraw = now;

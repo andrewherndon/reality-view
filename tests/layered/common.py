@@ -14,7 +14,7 @@ from rig import CAMERAS, CAR  # noqa: E402
 
 OUT = ROOT / "tests/layered/out"
 VIEWER = ROOT / "tests/t4/viewer"
-DA3 = ROOT / "tests/t5/out/da3_12_hi.npz"
+DA3 = ROOT / "tests/t5/out/da3_9_hi.npz"           # car cameras only (no context shots in the joint solve)
 
 # ADE20K class ids (0-based, as HF post-processing returns them) → layers
 GROUND = [3, 6, 9, 11, 13, 29, 46, 52, 91, 94]    # floor road grass sidewalk earth field sand path dirt-track land
@@ -35,10 +35,9 @@ def load(photo_w=1600, level=True):
     centers = np.einsum("nji,nj->ni", R, -t)
     by_file = {v[0]: (k, v) for k, v in CAMERAS.items()}
     idx = [i for i, n in enumerate(names) if n in by_file]
-    src = centers[idx]; dst = np.array([by_file[names[i]][1][1:4] for i in idx])
-    ma, mb = src.mean(0), dst.mean(0); A, B = src - ma, dst - mb
-    U, S, Vt = np.linalg.svd(B.T @ A / len(A)); D = np.eye(3); D[2, 2] = np.sign(np.linalg.det(U @ Vt))
-    Rm = U @ D @ Vt; s = (S * np.diag(D)).sum() / (A ** 2).sum() * len(A); tm = mb - s * Rm @ ma
+    sys.path.insert(0, str(ROOT / "tests/t5"))
+    from align import car_transform
+    s, Rm, tm = car_transform(d)                         # similarity to the rig + one global levelling
     global ALIGN
     ALIGN = {"R": Rm, "s": s, "t": tm, "npz": d, "names": names}   # DA3 frame → car frame (similarity)
     cams = []

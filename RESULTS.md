@@ -15,6 +15,30 @@
 | E1 Hole inpainting (explore) | 🟡 In progress | Panorama-on-bowl fill: wrong by construction. Chase-view inpaint lifted to 3D with anchored depth: works from the chase view and moderate orbits (generated roof sits on the house); needs more viewpoints and a better model. |
 | T7 Refiner speed | ✅ Done | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). L4: 147 ms @512×288 (E2). T4 (Wavelength-class): 324 ms → not live. Cloud live path needs L40S-class or a distilled model. |
 
+## Car cameras only (2026-11-28)
+
+Until now every pipeline's geometry came from DA3 run on 12 photos — the 9 car photos **plus the 3 context shots**.
+Pixels were always car-camera-only, but poses and depth were not. Rebuilt everything on DA3 with the 9 car photos
+(`tests/t5/out/da3_9_hi.npz`, 756 px, 4.8 s on the L4): pose residual vs the rig 0.26 / 0.42 m (12-photo run:
+0.22 / 0.34 m). With only low cameras the rig fit leaves 'up' loose: the world came out tilted 3.1° (ground 0.45 m off
+at 10 m; the measured wall collapsed to 4–6 m everywhere). Fixed by one global levelling of all cameras together
+(`tests/t5/align.py`, used by A's mesh/texture export, the layered loader and G's scene) — measured wall back to
+~10 m ahead / ~4 m to the SUV / ~20 m behind. Rebuilt on it: A (meshes, textures, measured wall), E1 for A (seed 0),
+L's layers (L's E1 fill removed, not rebuilt), G (SEVA chase render), A + G. The context photos are no longer used
+anywhere except as held-out ground truth in G's first test. E1's SDXL prompt is still hand-written for this yard.
+
+**G-first (Compare stage 5).** The reverse of A + G: G's chase render everywhere, A's real pixels only where A's best
+camera saw the surface at ≥ screen resolution. New viewer pass `?qualpass`: per fragment, (best camera's source px
+per metre on the surface, with the depth-map visibility test) ÷ (screen px per metre in this view). In the chase view
+A is at ≥ 1× on 41 % of the frame (house front, garage, fence, SUV side, mid-distance ground); the near ground and
+the bushes are below (the streaks). `tests/g_seva/gfirst.py`: trust map smoothed into regions, G colour-matched to
+A on the trusted part (G was warmer: Lab shift 9 / −3.5 / −8.5), our car's footprint in G (a red blob) replaced by
+the surrounding ground, lifted with `lift.py` pulled 3 % toward the eye so it draws over the A pixels it replaces.
+`tests/g_seva/figures/A-stage3-4-5-gfirst-9cam.jpg`:
+- Stage 5 removes the streaks in the near ground and right-hand bushes, but G is softer (768×576 upscaled) so the
+  sharp A patches next to the car read as islands with visible seams; G's roof on the left is off.
+- Stage 4 (G only in A's holes) and stage 3 (SDXL in A's holes) stay closest to what the cameras saw.
+
 ## G — Pose-conditioned view synthesis (2026-11-28)
 
 Instead of reprojecting pixels through hand-built geometry and patching the rest, give a model trained on large
@@ -36,7 +60,7 @@ with 9 inputs SEVA switches to its semi-dense mode and crashes in `img2img` → 
 6 steps blurry (`figures/seva-steps-50-15-6.jpg`), + ~35 s model load. Far from live: a one/few-step distilled
 student would be needed (multi-day training), or G used only where per-place latency is fine.
 
-**A + G (stage 4 in the Compare tab).** G renders the chase camera (85° vertical fov, 4:3, so the lifted layer covers a
+**A + G (stage 4 in the Compare tab; first built on the 12-photo geometry, since rebuilt car-cameras-only).** G renders the chase camera (85° vertical fov, 4:3, so the lifted layer covers a
 16:10 window; 50 steps, 4.1 min on the L4); its pixels fill only A's holes (40 % of the frame: roof, sky, left of the
 house, tree gaps, under our car), DA3 depth on the composite, lifted with E1's `lift.py` anchored to A's real depth
 (band residual 17 %). `figures/A-stage1-3-4-and-G.jpg`:

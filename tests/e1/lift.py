@@ -6,7 +6,7 @@ Writes <view_dir>/lift.npz and rebuilds tests/t4/viewer/genfill.{json,bin} from 
 
     .venv/bin/python tests/e1/lift.py tests/e1/out/chase chase [seed]
 """
-import glob, json, pathlib, sys
+import glob, json, os, pathlib, sys
 import numpy as np, cv2
 from PIL import Image
 
@@ -45,7 +45,10 @@ region = cv2.dilate(hole.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(boo
 ys, xs = np.mgrid[0:H:STEP, 0:W:STEP]
 z = Zf[ys, xs]; ok = region[ys, xs]
 dirs = f + ((xs + 0.5 - W / 2) / fp)[..., None] * rr - ((ys + 0.5 - H / 2) / fp)[..., None] * up
-P = eye + z[..., None] * dirs
+pull = np.full(z.shape, float(os.environ.get("PULL", "0")))     # PULL: move toward the eye so the layer draws over the mesh it replaces
+if os.path.exists(f"{D}/nopull.png"):                            # …except here (e.g. under our own car, which must stay on top)
+    pull[(np.asarray(Image.open(f"{D}/nopull.png")) > 127)[ys, xs]] = 0
+P = eye + z[..., None] * dirs * (1 - pull[..., None])
 C = rgb[ys, xs]
 h, w_ = z.shape; g = np.arange(h * w_).reshape(h, w_)
 a, b, c, d = g[:-1, :-1].ravel(), g[:-1, 1:].ravel(), g[1:, :-1].ravel(), g[1:, 1:].ravel()

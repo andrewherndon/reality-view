@@ -10,7 +10,7 @@ import json, pathlib, sys
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "t4"))
+sys.path.insert(0, str(HERE.parent / "t4")); sys.path.insert(0, str(HERE))
 from rig import CAMERAS  # noqa: E402
 
 import os
@@ -20,14 +20,8 @@ MAX_R = 35.0       # m from car centre
 
 d = np.load(sys.argv[1])
 names = [str(n) for n in d["names"]]
-E = d["extrinsic"]; R, t = E[:, :, :3], E[:, :, 3]
-centers = np.einsum("nji,nj->ni", R, -t)
-by_file = {v[0]: v for v in CAMERAS.values()}
-idx = [i for i, n in enumerate(names) if n in by_file]
-src = centers[idx]; dst = np.array([by_file[names[i]][1:4] for i in idx])
-ma, mb = src.mean(0), dst.mean(0); A, B = src - ma, dst - mb
-U, S, Vt = np.linalg.svd(B.T @ A / len(A)); D = np.eye(3); D[2, 2] = np.sign(np.linalg.det(U @ Vt))
-Rm = U @ D @ Vt; s = (S * np.diag(D)).sum() / (A ** 2).sum() * len(A); tm = mb - s * Rm @ ma
+from align import car_transform  # noqa: E402  (similarity to the rig + one global levelling)
+s, Rm, tm = car_transform(d)
 
 pos, col, tri, parts = [], [], [], []
 base = 0
