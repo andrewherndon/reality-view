@@ -70,6 +70,24 @@ with the same ingredients in both (1 camera pixels only · 2 + fill without a ge
 - Both fills only hold near the chase view they were painted from: from low/context views L's lifted roof becomes
   floating shards, A's leaves black gaps. Multi-view fills (or a fill in world space) are needed either way.
 
+**Cross-camera agreement (2026-11-28, after review of the chase view).** A looked more geometrically consistent
+(SUV shape, distances, the hoop area). Measured: for camera pairs that see the same objects, median distance between
+their 3D object points (`objects.py` with `DUMP=`, flags `LEVEL`/`RESCALE`/`STIXEL`):
+
+| config | median disagreement |
+|---|---|
+| DA3 joint poses, per-pixel depth (what A uses) | 24 cm |
+| + per-object ground-contact rescale | 24 cm |
+| + stixels | 36 cm |
+| per-camera levelling only | 30 cm |
+| levelling + rescale | 47 cm |
+| **L as built** (levelling + rescale + stixels) | **49 cm** |
+
+L's per-camera steps each fix one camera in isolation and together double the disagreement between cameras, so the
+same wall or SUV lands in two places → the shards and the misplaced hoop. A also blends cameras with a visibility test,
+which hides its remaining 24 cm. → L's object layer should go back to A's (joint poses, per-pixel depth, multi-camera
+blend); L's ground needs one global levelling transform instead of per-camera ones.
+
 **Decisions / next:**
 - L is the better live geometry pass: fewer artifacts with no generator, and every expensive step is per
   place (ground texture, exemplars), not per frame. The per-frame ML is segmentation (+ small depth).

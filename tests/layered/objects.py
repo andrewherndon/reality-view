@@ -24,6 +24,9 @@ def sample_nearest(img, uv):
 JUMP = 1.07          # max depth ratio inside a triangle
 import os
 STIXEL = os.environ.get("STIXEL", "1") == "1"
+RESCALE = os.environ.get("RESCALE", "1") == "1"
+LEVEL = os.environ.get("LEVEL", "1") == "1"
+DUMP = os.environ.get("DUMP")            # analysis: save per-camera object points
 NAME = "objects" if STIXEL else "objects-pixel"
 MAX_R = 40.0
 o = VIEWER / "layered"; o.mkdir(parents=True, exist_ok=True)
@@ -47,7 +50,8 @@ def ground_hit(C, d):
     return t
 
 
-cams = load()
+cams = load(level=LEVEL)
+dump = {}
 gains = meta_g["gains"]
 pos, uvs, tri, parts = [], [], [], []
 base = 0
@@ -85,7 +89,7 @@ for c in cams:
         m = (comp == k) & contact & np.isfinite(tg)
         if m.sum() >= 15:
             r = np.median(tg[m] / c.depth[m])
-            if 0.6 < r < 1.6:
+            if RESCALE and 0.6 < r < 1.6:
                 scale[k] = r; fixed += 1
     Z = c.depth * scale[comp]
     if STIXEL:
@@ -108,6 +112,8 @@ for c in cams:
         Z = np.where(stx & np.isfinite(r_new), r_new / np.maximum(np.hypot(wd[..., 0], wd[..., 1]), 1e-6), Z)
     Pw = c.C + wd * Z[..., None]
     ok = obj & (np.hypot(Pw[..., 0], Pw[..., 1]) < MAX_R) & (Pw[..., 2] > -0.3)
+    if DUMP:
+        dump[c.key] = Pw[ok & (c.depth < 15)][::3].astype(np.float32)
     g = np.arange(Hp * Wp).reshape(Hp, Wp)
     a, b, c_, e = g[:-1, :-1].ravel(), g[:-1, 1:].ravel(), g[1:, :-1].ravel(), g[1:, 1:].ravel()
     z = Z.ravel(); okf = ok.ravel(); labf = comp.ravel()           # triangles never span two objects
@@ -127,6 +133,8 @@ for c in cams:
     print(f"{c.key:10} {len(f):7,} triangles, {n:3} objects, {fixed:3} placed by ground contact "
           f"(median scale {report[c.key]['scale_median']:.2f})")
 
+if DUMP:
+    np.savez(DUMP, **dump); raise SystemExit
 pos, uvs, tri = np.concatenate(pos), np.concatenate(uvs), np.concatenate(tri)
 with open(o / f"{NAME}.bin", "wb") as fh:
     fh.write(pos.tobytes()); fh.write(uvs.tobytes()); fh.write(tri.tobytes())
