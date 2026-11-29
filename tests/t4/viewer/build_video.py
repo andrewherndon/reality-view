@@ -29,8 +29,8 @@ for c in sorted(glob.glob(f"{src}/v2clip*")):
     fi, _ = score(f"{c}/score_ind.txt"); ft, _ = score(f"{c}/score_tmp.txt")
     json.dump({"n": len(ins), "hz": 10,
                "desc": f"Argoverse 2 drive {log[:8]}, chase view from the 7 ring cameras with corrected geometry (undistorted, uncropped, "
-                       f"per-camera capture time, feathered blend, mipmapped full-res textures). Model: one-step fine-tuned Fixer (run 2, "
-                       f"trained on the OLD, misregistered renders). Flicker in the filled regions, model output vs warped previous frame "
+                       f"per-camera capture time, feathered blend, mipmapped full-res textures). Model: one-step fine-tuned Fixer (run 3, "
+                       f"trained on the corrected renders, moving objects masked). Flicker in the filled regions, model output vs warped previous frame "
                        f"(before blending): independent {fi}/255 → temporal carry-forward {ft}/255.",
                "streams": [{"dir": "in", "title": "A render (corrected geometry, holes black)"},
                            {"dir": "ind", "title": f"model, frames independent (flicker {fi})"},
