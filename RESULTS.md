@@ -69,6 +69,15 @@ the GAN keeps it sharper rather than lower-L2). **70 ms/frame (14 fps) on the L4
 fill+fix model in live range. Faults: soft patches in large sky holes, occasional ghost objects in big holes; frames
 are processed independently (flicker in video not yet addressed).
 
+**Flicker fix without retraining (`tests/distill/temporal_infer.py`; Video tab, third stream).** Independent frames
+re-imagine every hole each frame (cars and trees pop in and out). Now: the previous output is forward-warped into the
+current chase view (A's depth, holes filled from the nearest camera depth, sky at 300 m; ego poses — the chase camera
+is rigid to the car), pasted into A's holes before the model runs, and blended 0.6 with the model's output in the
+holes. Camera pixels stay fresh every frame, so real moving cars are always current. Flicker score (mean |out[t] −
+warp(out[t−1])| in hole pixels): clip 1 14.7 → 7.2 (carry-forward only) → **3.1** (+ blend); clip 2 11.8 → 2.3;
+clip 3 17.5 → 3.4. Remaining: smeared trails where a warped fill drifts (no depth for filled pixels), and the ego
+footprint (to be covered by the car model). Next: train with the warped previous frame as an input (needs video pairs).
+
 **Video tab + new test footage.** Viewer → **Video**: frame sequences with play/step. AV2: 3 new streets (val drives,
 80 frames @10 Hz each; `tests/distill/av2_clip.py`), A render vs run-2 model. CARLA (`tests/carla/carla_rig.py`,
 CARLA 0.9.15, Town10HD): `vehicle.ford.mustang` on autopilot in traffic with the user's 4-camera rig as 190°

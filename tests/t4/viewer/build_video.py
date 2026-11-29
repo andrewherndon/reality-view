@@ -17,10 +17,13 @@ for k in (1, 2, 3):
     ins = sorted(glob.glob(f"{c}/in_only/*_in.png")); log = json.load(open(f"{c}/poses.json"))["log"]
     for i, p in enumerate(ins):
         put(f"av2_{k}", "in", i, Image.open(p))
-        o = p.replace("in_only", "ft2")
-        if os.path.exists(o): put(f"av2_{k}", "ft2", i, Image.open(o))
-    json.dump({"n": len(ins), "hz": 10, "desc": f"Argoverse 2 drive {log[:8]} (Pittsburgh/US city), chase view rendered from the 7 ring cameras. Left: A-style render (holes black). Right: one-step fine-tuned Fixer (run 2), 70 ms/frame on an L40S, each frame independent (no temporal conditioning yet).",
-               "streams": [{"dir": "in", "title": "A render (camera pixels, holes black)"}, {"dir": "ft2", "title": "Fixer fine-tuned (run 2) · 70 ms"}]},
+        for sub, st in (("ind", "ind"), ("tmp0.6", "tmp")):
+            o = f"{c}/{sub}/{i:04d}.png"
+            if os.path.exists(o): put(f"av2_{k}", st, i, Image.open(o))
+    json.dump({"n": len(ins), "hz": 10, "desc": f"Argoverse 2 drive {log[:8]} (Pittsburgh/US city), chase view rendered from the 7 ring cameras. Left: A-style render (holes black). Then the one-step fine-tuned Fixer (run 2, 70 ms/frame on an L40S): every frame independent, and with the previous output warped forward (depth + ego motion) into the holes and blended 0.6 — flicker score drops ~5x. Camera pixels are always fresh, so moving cars stay current.",
+               "streams": [{"dir": "in", "title": "A render (camera pixels, holes black)"},
+                           {"dir": "ind", "title": "model, every frame independent (flickers)"},
+                           {"dir": "tmp", "title": "model + previous output carried forward (temporal)"}]},
               open(f"{V}/av2_{k}/manifest.json", "w"))
     clips.append({"id": f"av2_{k}", "title": f"AV2 street {k}"})
 r = f"{src}/run0"
