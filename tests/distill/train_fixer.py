@@ -18,7 +18,11 @@ ap.add_argument("--pairs", required=True); ap.add_argument("--out", required=Tru
 ap.add_argument("--minutes", type=float, default=50); ap.add_argument("--bs", type=int, default=2)
 ap.add_argument("--lr", type=float, default=1e-5); ap.add_argument("--crop", type=int, default=512)
 ap.add_argument("--timestep", type=int, default=250); ap.add_argument("--hole_weight", type=float, default=2.0)
-ap.add_argument("--val_logs", default="")          # comma list of 8-char log prefixes held out
+ap.add_argument("--val_logs", default="")
+ap.add_argument("--lambda_l2", type=float, default=1.0); ap.add_argument("--lambda_lpips", type=float, default=5.0)
+ap.add_argument("--lambda_gram", type=float, default=1.0); ap.add_argument("--gram_warmup", type=int, default=300)
+ap.add_argument("--lambda_gan", type=float, default=0.5); ap.add_argument("--lr_disc", type=float, default=1e-5)
+ap.add_argument("--snap", default="")             # comma list of input pngs to visualise every 500 steps          # comma list of 8-char log prefixes held out
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 
 names = sorted(p[:-7] for p in glob.glob(f"{a.pairs}/*_in.png")
@@ -47,6 +51,15 @@ net.vae.requires_grad_(False); net.vae.eval()
 params = [p for p in net.unet.parameters() if p.requires_grad]
 opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=1e-2)
 lp = lpips.LPIPS(net="vgg").cuda().eval().requires_grad_(False)
+import torchvision, vision_aided_loss
+from utils.style_loss import style_loss
+net_vgg = torchvision.models.vgg16(weights="DEFAULT").features.cuda().eval().requires_grad_(False)
+vgg_norm = torchvision.transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
+disc = None
+if a.lambda_gan > 0:
+    disc = vision_aided_loss.Discriminator(cv_type="clip", loss_type="multilevel_sigmoid_s", device="cuda").cuda()
+    disc.requires_grad_(True); disc.cv_ensemble.requires_grad_(False)
+    opt_d = torch.optim.AdamW([p for p in disc.parameters() if p.requires_grad], lr=a.lr_disc, weight_decay=1e-2)
 
 def loss_fn(pred, y, v, h):
     w = v * (1 + (a.hole_weight - 1) * h)                       # own car excluded, holes weighted up
@@ -68,6 +81,21 @@ def evaluate(k=24):
         r.append((l2.item(), lpv.item(), l2h.item()))
     net.unet.train(); return np.mean(r, 0)
 
+@torch.no_grad()
+def snapshot(step):
+    net.unet.eval(); tiles = []
+    for pth in a.snap.split(","):
+        x = torch.tensor(np.asarray(Image.open(pth).convert("RGB")), dtype=torch.float32).permute(2, 0, 1)[None].cuda() / 127.5 - 1
+        H, W = x.shape[-2:]; x = x[..., : H // 16 * 16, : W // 16 * 16]
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            p = net(x.repeat(a.bs, 1, 1, 1))[:1].float().clamp(-1, 1)
+        t = ((torch.cat([x, p], -1)[0].permute(1, 2, 0).cpu().numpy() + 1) * 127.5).astype(np.uint8)
+        im = Image.fromarray(t); im.thumbnail((1600, 600)); tiles.append(im)
+    Wt = max(t.width for t in tiles); S = Image.new("RGB", (Wt, sum(t.height for t in tiles)))
+    y0 = 0
+    for t in tiles: S.paste(t, (0, y0)); y0 += t.height
+    S.save(f"{a.out}/snap_{step:05d}.jpg", quality=85); net.unet.train()
+
 log = open(f"{a.out}/log.txt", "a")
 def say(s): print(s, flush=True); log.write(s + "\n"); log.flush()
 net.timesteps = torch.tensor([a.timestep] * a.bs, device="cuda")
@@ -78,9 +106,19 @@ while time.time() - t0 < a.minutes * 60:
     x, y, v, h = batch(random.sample(train, a.bs), a.crop)
     with torch.autocast("cuda", dtype=torch.bfloat16):
         p = net(x)
-    l2, lpv = loss_fn(p.float(), y, v, h); loss = l2 + 2.0 * lpv
+    l2, lpv = loss_fn(p.float(), y, v, h); loss = a.lambda_l2 * l2 + a.lambda_lpips * lpv
+    if a.lambda_gram > 0 and step > a.gram_warmup:
+        pm = p.float() * v + y * (1 - v)
+        loss = loss + a.lambda_gram * style_loss(vgg_norm(pm * 0.5 + 0.5), vgg_norm(y * 0.5 + 0.5), net_vgg)
+    if disc is not None:
+        lossG = disc(p.float(), for_G=True).mean() * a.lambda_gan; loss = loss + lossG
     opt.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step()
+    if disc is not None:
+        lossD = (disc(p.detach().float(), for_real=False).mean() + disc(y, for_real=True).mean()) * a.lambda_gan
+        opt_d.zero_grad(set_to_none=True); lossD.backward(); opt_d.step()
     step += 1
+    if step % 500 == 0 and a.snap:
+        snapshot(step)
     if step % 50 == 0:
         say(f"step {step} ({(time.time() - t0) / 60:.1f} min, {(time.time() - t0) / step:.2f} s/step): L2 {l2.item():.4f} LPIPS {lpv.item():.4f}")
     if step % 500 == 0:

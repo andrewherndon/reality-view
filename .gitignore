@@ -27,3 +27,4 @@ tests/gen3c/in/*.npz
 tests/screen/out/
 tests/gen3c/out/
 tests/distill/out/
+tests/t4/viewer/video/

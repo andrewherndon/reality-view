@@ -61,6 +61,21 @@ also damaged the pretrained detail. Fixer's own recipe uses a GAN discriminator,
 reason. Lessons for run 2: Fixer's full loss (GAN + LPIPS + Gram), lower LR / LoRA-style partial training, loss on
 holes vs. rest balanced, more drives, and an image check every few hundred steps, not just L2.
 
+**Distillation run 2 (`figures/run2-snapshot-step3500.jpg`).** Same data grown to 8,705 pairs / 59 drives; Fixer's own
+loss recipe (LPIPS ×5, Gram/style after 300 steps, CLIP-based GAN discriminator) and LR 2e-6; 55 min, ~4,900 steps;
+snapshots every 500 steps. Works: in one step it fills holes with sharp plausible street (whole trucks, legible shop
+signs, sky, lawn + house on the yard frame) and cleans smears. Plateaued by step 500 (L2-in-holes 0.15 vs 0.97 zero-shot;
+the GAN keeps it sharper rather than lower-L2). **70 ms/frame (14 fps) on the L40S** at 1024 px — the first
+fill+fix model in live range. Faults: soft patches in large sky holes, occasional ghost objects in big holes; frames
+are processed independently (flicker in video not yet addressed).
+
+**Video tab + new test footage.** Viewer → **Video**: frame sequences with play/step. AV2: 3 new streets (val drives,
+80 frames @10 Hz each; `tests/distill/av2_clip.py`), A render vs run-2 model. CARLA (`tests/carla/carla_rig.py`,
+CARLA 0.9.15, Town10HD): `vehicle.ford.mustang` on autopilot in traffic with the user's 4-camera rig as 190°
+equidistant fisheyes (stitched from 6 cube faces; UE roll sign flipped) + a ground-truth chase camera at the viewer's
+chase pose + chase depth; 300 frames. KITTI-360: public S3 zips read remotely (remotezip) — 300 frames of drive
+0007 from both 180° side fisheyes + the front camera, without the 355 GB download.
+
 **S — screen-space pipeline (Compare stage 6; `tests/screen/`, `figures/screen-space-pipeline.jpg`).** Everything on the
 chase frame itself: A's camera pixels at the chase camera (37 % holes; 12 % of the frame below 0.7× screen resolution =
 the streaks) → pass 1: SDXL inpainting of the holes, conditioned on the frame + the real car photos via IP-Adapter

@@ -30,7 +30,7 @@
 <body>
 <div id="panel">
   <h1>Reality View viewer</h1>
-  <div class="tabs" id="tabs"><button data-tab="compare">Compare A ⇄ L</button><button data-tab="all">All settings</button></div>
+  <div class="tabs" id="tabs"><button data-tab="compare">Compare A ⇄ L</button><button data-tab="video">Video</button><button data-tab="all">All settings</button></div>
   <div id="tab-compare" style="display:none">
     <div class="lbl">View</div>
     <div class="row" id="cviews">
@@ -46,6 +46,14 @@
     <label><input type="checkbox" id="cmpL"> show L instead of A &nbsp;<kbd>space</kbd></label>
     <label><input type="checkbox" id="cmpSplit"> side by side (A left, L right)</label>
     <div class="desc">Keys: <kbd>space</kbd> flip A/L · <kbd>1</kbd>–<kbd>6</kbd> stage (in 6, <kbd>space</kbd> cycles the 2D frames) · <kbd>s</kbd> split · <kbd>h</kbd> hide panel. Camera is shared, so orbit and flip.</div>
+  </div>
+  <div id="tab-video" style="display:none">
+    <div class="lbl">Clip</div><div class="row" id="vclips"></div>
+    <div class="desc" id="vdesc"></div>
+    <div class="row"><button id="vplay">▶ play</button><label style="margin:0">fps <input type="range" id="vfps" min="1" max="30" value="10" style="width:90px"></label></div>
+    <input type="range" id="vframe" min="0" max="0" value="0">
+    <div class="desc" id="vinfo"></div>
+    <div class="desc">Keys: <kbd>space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> step · <kbd>h</kbd> hide panel.</div>
   </div>
   <div id="tab-all">
   <div class="lbl">Pipeline</div>
@@ -95,6 +103,8 @@
   </div>
   </div>
 </div>
+<div id="vstage" style="position:fixed;inset:0;display:none;background:#0d0f12;z-index:1;padding:12px 12px 12px 312px;box-sizing:border-box">
+  <div id="vgrid" style="display:grid;gap:8px;height:100%;align-content:center"></div></div>
 <img id="s2d" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#0d0f12;display:none;z-index:0"><div class="cmplab" id="labA"></div><div class="cmplab" id="labL"></div>
 <div id="help">drag: orbit · right-drag / two fingers: pan · scroll: zoom</div>
 
@@ -540,6 +550,50 @@ document.getElementById("lobjs").onclick = (e) => e.target.dataset.objs && loadO
 document.getElementById("lobj").onchange = (e) => { L.objs.forEach((m) => (m.visible = e.target.checked)); poke(); };
 document.getElementById("lenv").onchange = (e) => { if (L.env) L.env.visible = e.target.checked; poke(); };
 
+// ---------- Video tab: frame sequences (tests/t4/viewer/video/<clip>/manifest.json) ----------
+const VID = { list: [], clip: null, man: null, i: 0, playing: false, timer: null, cache: {} };
+async function loadVideoList() {
+  try { VID.list = await (await fetch("video/clips.json", { cache: "no-store" })).json(); } catch (e) { VID.list = []; }
+  const box = document.getElementById("vclips"); box.innerHTML = "";
+  VID.list.forEach((c) => { const b = document.createElement("button"); b.textContent = c.title; b.dataset.clip = c.id; b.onclick = () => openClip(c.id); box.appendChild(b); });
+  if (VID.list.length && !VID.clip) openClip(VID.list[0].id);
+  if (!VID.list.length) document.getElementById("vdesc").textContent = "No clips yet.";
+}
+async function openClip(id) {
+  VID.clip = id; VID.man = await (await fetch(`video/${id}/manifest.json`, { cache: "no-store" })).json(); VID.i = 0;
+  document.querySelectorAll("#vclips button").forEach((b) => (b.dataset.on = b.dataset.clip === id));
+  document.getElementById("vdesc").textContent = VID.man.desc || "";
+  const g = document.getElementById("vgrid"), n = VID.man.streams.length;
+  g.style.gridTemplateColumns = n > 2 ? "1fr 1fr" : `repeat(${n}, 1fr)`; g.innerHTML = "";
+  VID.man.streams.forEach((st) => {
+    const d = document.createElement("div"); d.style.position = "relative";
+    d.innerHTML = `<img data-s="${st.dir}" style="width:100%;display:block;border-radius:8px"><div class="cmplab" style="display:block;position:absolute;top:8px;left:8px">${st.title}</div>`;
+    g.appendChild(d);
+  });
+  const fr = document.getElementById("vframe"); fr.max = VID.man.n - 1; fr.value = 0; showFrame();
+}
+function showFrame() {
+  if (!VID.man) return;
+  document.querySelectorAll("#vgrid img").forEach((im) => (im.src = `video/${VID.clip}/${im.dataset.s}/${String(VID.i).padStart(4, "0")}.jpg`));
+  document.getElementById("vframe").value = VID.i;
+  document.getElementById("vinfo").textContent = `frame ${VID.i + 1} / ${VID.man.n}` + (VID.man.hz ? ` · ${(VID.i / VID.man.hz).toFixed(1)} s` : "");
+}
+function vplay(on) {
+  VID.playing = on; document.getElementById("vplay").textContent = on ? "❚❚ pause" : "▶ play"; clearInterval(VID.timer);
+  if (on) VID.timer = setInterval(() => { VID.i = (VID.i + 1) % VID.man.n; showFrame(); }, 1000 / +document.getElementById("vfps").value);
+}
+document.getElementById("vplay").onclick = () => vplay(!VID.playing);
+document.getElementById("vfps").oninput = () => VID.playing && vplay(true);
+document.getElementById("vframe").oninput = (e) => { VID.i = +e.target.value; showFrame(); };
+addEventListener("keydown", (e) => {
+  if (document.getElementById("tab-video").style.display === "none") return;
+  if (e.code === "Space") { e.preventDefault(); vplay(!VID.playing); }
+  else if (e.key === "ArrowRight" && VID.man) { VID.i = Math.min(VID.i + 1, VID.man.n - 1); showFrame(); }
+  else if (e.key === "ArrowLeft" && VID.man) { VID.i = Math.max(VID.i - 1, 0); showFrame(); }
+  else if (e.key === "h") { const pn = document.getElementById("panel"); pn.style.display = pn.style.display === "none" ? "" : "none";
+    document.getElementById("vstage").style.paddingLeft = pn.style.display === "none" ? "12px" : "312px"; }
+}, true);
+
 // ---------- Compare tab: same stage, same camera, flip or split between A and L ----------
 const STAGES = {
   1: { name: "camera pixels only",
@@ -613,7 +667,11 @@ function updateCompareUI() {
 async function setTab(t) {
   document.querySelectorAll("#tabs button").forEach((b) => (b.dataset.on = b.dataset.tab === t));
   document.getElementById("tab-compare").style.display = t === "compare" ? "" : "none";
-  document.getElementById("tab-all").style.display = t === "compare" ? "none" : "";
+  document.getElementById("tab-video").style.display = t === "video" ? "" : "none";
+  document.getElementById("tab-all").style.display = t === "all" ? "" : "none";
+  document.getElementById("vstage").style.display = t === "video" ? "block" : "none";
+  if (t === "video") { CMP.on = false; updateCompareUI(); vplay(false); await loadVideoList(); return; }
+  vplay(false);
   CMP.on = t === "compare";
   if (CMP.on) await ensureCompare();
   else { const on = document.querySelector('#pipes button[data-on="true"]'); await setPipe(on ? on.dataset.pipe : "A"); }
@@ -669,7 +727,7 @@ buildBowl(); applyRig(); setView("chase");
   if (q.get("stage")) CMP.stage = +q.get("stage");
   if (q.get("cmp") === "L") CMP.pipe = "L";
   if (q.has("split")) CMP.split = true;
-  setTab(explore ? "all" : "compare");
+  setTab(q.get("tab") === "video" ? "video" : explore ? "all" : "compare");
   if (q.get("pipe")) setPipe(q.get("pipe")); else document.querySelector('#pipes [data-pipe="A"]').dataset.on = true;
   if (q.get("cloud")) showCloud(q.get("cloud"));
   if (q.get("mesh")) showMesh(q.get("mesh"));
@@ -692,7 +750,7 @@ document.querySelector('#walls [data-wall="fixed"]').dataset.on = true;
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 renderer.autoClear = false;
 // redraw only while something is happening (orbiting, clicks, loads) + once a second — idle tabs stay cool
-let busyUntil = 0, lastDraw = 0;
+var busyUntil = 0, lastDraw = 0;   // var: poke() can run during init (Video tab)
 function poke() { busyUntil = performance.now() + 1500; }
 controls.addEventListener("change", poke);
 for (const ev of ["pointerdown", "pointermove", "wheel", "click", "input", "keydown"]) addEventListener(ev, poke, { passive: true });
