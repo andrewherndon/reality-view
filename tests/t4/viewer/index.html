@@ -551,7 +551,7 @@ document.getElementById("lobj").onchange = (e) => { L.objs.forEach((m) => (m.vis
 document.getElementById("lenv").onchange = (e) => { if (L.env) L.env.visible = e.target.checked; poke(); };
 
 // ---------- Video tab: frame sequences (tests/t4/viewer/video/<clip>/manifest.json) ----------
-const VID = { list: [], clip: null, man: null, i: 0, playing: false, timer: null, cache: {} };
+const VID = { list: [], clip: null, man: null, i: 0, playing: false, frames: {}, cv: [], raf: 0, last: 0, ready: false };
 async function loadVideoList() {
   try { VID.list = await (await fetch("video/clips.json", { cache: "no-store" })).json(); } catch (e) { VID.list = []; }
   const box = document.getElementById("vclips"); box.innerHTML = "";
@@ -559,31 +559,53 @@ async function loadVideoList() {
   if (VID.list.length && !VID.clip) openClip(VID.list[0].id);
   if (!VID.list.length) document.getElementById("vdesc").textContent = "No clips yet.";
 }
+// every frame of every stream is fetched and decoded before playback; all panes are drawn in the same
+// animation frame onto canvases → panes can't drift apart and loading can't masquerade as flicker
 async function openClip(id) {
-  VID.clip = id; VID.man = await (await fetch(`video/${id}/manifest.json`, { cache: "no-store" })).json(); VID.i = 0;
+  vplay(false); VID.ready = false; VID.clip = id;
+  VID.man = await (await fetch(`video/${id}/manifest.json`, { cache: "no-store" })).json(); VID.i = 0;
   document.querySelectorAll("#vclips button").forEach((b) => (b.dataset.on = b.dataset.clip === id));
   document.getElementById("vdesc").textContent = VID.man.desc || "";
   const g = document.getElementById("vgrid"), n = VID.man.streams.length;
-  g.style.gridTemplateColumns = n > 2 ? "1fr 1fr" : `repeat(${n}, 1fr)`; g.innerHTML = "";
+  g.style.gridTemplateColumns = n > 2 ? "1fr 1fr" : `repeat(${n}, 1fr)`; g.innerHTML = ""; VID.cv = [];
   VID.man.streams.forEach((st) => {
     const d = document.createElement("div"); d.style.position = "relative";
-    d.innerHTML = `<img data-s="${st.dir}" style="width:100%;display:block;border-radius:8px"><div class="cmplab" style="display:block;position:absolute;top:8px;left:8px">${st.title}</div>`;
-    g.appendChild(d);
+    d.innerHTML = `<canvas style="width:100%;display:block;border-radius:8px;background:#000"></canvas><div class="cmplab" style="display:block;position:absolute;top:8px;left:8px">${st.title}</div>`;
+    g.appendChild(d); VID.cv.push(d.querySelector("canvas"));
   });
-  const fr = document.getElementById("vframe"); fr.max = VID.man.n - 1; fr.value = 0; showFrame();
+  const fr = document.getElementById("vframe"); fr.max = VID.man.n - 1; fr.value = 0;
+  const total = VID.man.n * n; let done = 0; const info = document.getElementById("vinfo");
+  VID.frames = {};
+  await Promise.all(VID.man.streams.map(async (st) => {
+    VID.frames[st.dir] = new Array(VID.man.n);
+    const ext = VID.man.ext || "jpg";
+    for (let i = 0; i < VID.man.n; i += 1) {
+      const im = new Image(); im.src = `video/${id}/${st.dir}/${String(i).padStart(4, "0")}.${ext}`;
+      try { await im.decode(); } catch (e) {}
+      VID.frames[st.dir][i] = im; done += 1; if (done % 20 === 0) info.textContent = `loading ${done}/${total} frames…`;
+    }
+  }));
+  VID.cv.forEach((c, k) => { const im = VID.frames[VID.man.streams[k].dir][0]; c.width = im.naturalWidth || 960; c.height = im.naturalHeight || 540; });
+  VID.ready = true; showFrame();
 }
 function showFrame() {
-  if (!VID.man) return;
-  document.querySelectorAll("#vgrid img").forEach((im) => (im.src = `video/${VID.clip}/${im.dataset.s}/${String(VID.i).padStart(4, "0")}.jpg`));
+  if (!VID.man || !VID.ready) return;
+  VID.cv.forEach((c, k) => { const im = VID.frames[VID.man.streams[k].dir][VID.i]; if (im && im.complete) c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); });
   document.getElementById("vframe").value = VID.i;
   document.getElementById("vinfo").textContent = `frame ${VID.i + 1} / ${VID.man.n}` + (VID.man.hz ? ` · ${(VID.i / VID.man.hz).toFixed(1)} s` : "");
 }
+function tick(ts) {
+  if (!VID.playing) return;
+  const dt = 1000 / +document.getElementById("vfps").value;
+  if (ts - VID.last >= dt) { VID.last = ts; VID.i = (VID.i + 1) % VID.man.n; showFrame(); }
+  VID.raf = requestAnimationFrame(tick);
+}
 function vplay(on) {
-  VID.playing = on; document.getElementById("vplay").textContent = on ? "❚❚ pause" : "▶ play"; clearInterval(VID.timer);
-  if (on) VID.timer = setInterval(() => { VID.i = (VID.i + 1) % VID.man.n; showFrame(); }, 1000 / +document.getElementById("vfps").value);
+  VID.playing = on && VID.ready; document.getElementById("vplay").textContent = VID.playing ? "❚❚ pause" : "▶ play";
+  cancelAnimationFrame(VID.raf); if (VID.playing) { VID.last = 0; VID.raf = requestAnimationFrame(tick); }
 }
 document.getElementById("vplay").onclick = () => vplay(!VID.playing);
-document.getElementById("vfps").oninput = () => VID.playing && vplay(true);
+document.getElementById("vfps").oninput = () => {};
 document.getElementById("vframe").oninput = (e) => { VID.i = +e.target.value; showFrame(); };
 addEventListener("keydown", (e) => {
   if (document.getElementById("tab-video").style.display === "none") return;

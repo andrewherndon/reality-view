@@ -18,11 +18,11 @@ ap.add_argument("--pairs", required=True); ap.add_argument("--out", required=Tru
 ap.add_argument("--minutes", type=float, default=50); ap.add_argument("--bs", type=int, default=2)
 ap.add_argument("--lr", type=float, default=1e-5); ap.add_argument("--crop", type=int, default=512)
 ap.add_argument("--timestep", type=int, default=250); ap.add_argument("--hole_weight", type=float, default=2.0)
-ap.add_argument("--val_logs", default="")
+ap.add_argument("--val_logs", required=True, help="comma list of 8-char log prefixes held out for validation")
 ap.add_argument("--lambda_l2", type=float, default=1.0); ap.add_argument("--lambda_lpips", type=float, default=5.0)
 ap.add_argument("--lambda_gram", type=float, default=1.0); ap.add_argument("--gram_warmup", type=int, default=300)
 ap.add_argument("--lambda_gan", type=float, default=0.5); ap.add_argument("--lr_disc", type=float, default=1e-5)
-ap.add_argument("--snap", default="")             # comma list of input pngs to visualise every 500 steps          # comma list of 8-char log prefixes held out
+ap.add_argument("--snap", default="", help="comma list of input pngs visualised every 500 steps")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 
 names = sorted(p[:-7] for p in glob.glob(f"{a.pairs}/*_in.png")
@@ -30,6 +30,7 @@ names = sorted(p[:-7] for p in glob.glob(f"{a.pairs}/*_in.png")
 val = [n for n in names if os.path.basename(n)[:8] in a.val_logs.split(",")]
 train = [n for n in names if n not in set(val)]
 print(f"{len(train)} train pairs, {len(val)} val pairs", flush=True)
+assert val, f"no validation pairs for --val_logs {a.val_logs}"
 
 def load(n, crop=None):
     x = np.asarray(Image.open(n + "_in.png").convert("RGB")); y = np.asarray(Image.open(n + "_gt.png").convert("RGB"))
@@ -111,10 +112,11 @@ while time.time() - t0 < a.minutes * 60:
         pm = p.float() * v + y * (1 - v)
         loss = loss + a.lambda_gram * style_loss(vgg_norm(pm * 0.5 + 0.5), vgg_norm(y * 0.5 + 0.5), net_vgg)
     if disc is not None:
-        lossG = disc(p.float(), for_G=True).mean() * a.lambda_gan; loss = loss + lossG
+        # discriminator never sees pixels excluded from the loss (own car, moving objects) — blank them in fake and real
+        lossG = disc(p.float() * v, for_G=True).mean() * a.lambda_gan; loss = loss + lossG
     opt.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step()
     if disc is not None:
-        lossD = (disc(p.detach().float(), for_real=False).mean() + disc(y, for_real=True).mean()) * a.lambda_gan
+        lossD = (disc(p.detach().float() * v, for_real=False).mean() + disc(y * v, for_real=True).mean()) * a.lambda_gan
         opt_d.zero_grad(set_to_none=True); lossD.backward(); opt_d.step()
     step += 1
     if step % 500 == 0 and a.snap:

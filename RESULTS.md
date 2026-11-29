@@ -69,6 +69,20 @@ the GAN keeps it sharper rather than lower-L2). **70 ms/frame (14 fps) on the L4
 fill+fix model in live range. Faults: soft patches in large sky holes, occasional ghost objects in big holes; frames
 are processed independently (flicker in video not yet addressed).
 
+**Review fixes (2026-11-29).** An external code review found real bugs; two verified directly:
+DA3 centre-crops a mixed portrait/landscape batch to the smallest shape (`_unify_batch_shapes`) — AV2's front camera
+is portrait — and texture UVs ignored that crop (colours slid up to ~12 % of the width at image edges); AV2 ring
+cameras have strong barrel distortion (k1 ≈ −0.28) that was ignored. Fixed in `tests/distill/av2_geom.py`
+(undistort, pad to a common square, UVs from intrinsics, each camera at its own capture pose + motion-corrected lidar,
+feathered 1/d² blend, full-res mipmapped textures, correct principal-point term in the projection). Black wedges
+between cameras gone, houses/crosswalks continuous, chase holes ~32–41 % → ~22–25 %. Also: v2 training pairs mask
+MOVING objects (AV2 cuboids at both times) and the GAN sees own-car/moving pixels blanked; `--val_logs` required.
+Flicker metric was inflated (measured after a 0.6 blend = ×0.4 by construction): now measured on the model output
+before blending, with rounding, feathered blend and a carry-age limit (15 frames). Honest numbers on the corrected
+clips (old model): 13.1 → 10.0 and 16.0 → 11.2. CARLA: manual exposure identical on all cameras (no bloom/flare/
+vignette/lens distortion); rig placed on CARLA's Mustang body (front camera was inside the bumper); fresh server per
+recording. Viewer video: all frames preloaded/decoded, panes drawn on canvases in one animation frame; JPEG q95 4:4:4.
+
 **Flicker fix without retraining (`tests/distill/temporal_infer.py`; Video tab, third stream).** Independent frames
 re-imagine every hole each frame (cars and trees pop in and out). Now: the previous output is forward-warped into the
 current chase view (A's depth, holes filled from the nearest camera depth, sky at 300 m; ego poses — the chase camera

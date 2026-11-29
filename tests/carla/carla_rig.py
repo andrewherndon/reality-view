@@ -54,14 +54,26 @@ for w in walkers:
 world.tick()
 for c in ctrls: c.start(); c.go_to_location(world.get_random_location_from_navigation())
 
+PHOTO = {"exposure_mode": "manual", "shutter_speed": os.environ.get("SHUTTER", "160"), "iso": os.environ.get("ISO", "400"),
+         "fstop": os.environ.get("FSTOP", "4.0"), "bloom_intensity": "0",
+         "lens_flare_intensity": "0", "lens_circle_multiplier": "0", "lens_k": "0", "lens_kcube": "0",
+         "chromatic_aberration_intensity": "0", "motion_blur_intensity": "0"}
+def photo(bp):                                 # identical, manual photometry on every RGB camera (no auto exposure,
+    for k, v in PHOTO.items():                 # bloom, flare, vignette or lens distortion) → seamless cube faces, GT matches
+        if bp.has_attribute(k): bp.set_attribute(k, v)
+    return bp
 def cam(bp_name, w, h, fov, x, y, z, yaw, pitch, q):
     bp = bl.find(bp_name); bp.set_attribute("image_size_x", str(w)); bp.set_attribute("image_size_y", str(h))
     bp.set_attribute("fov", str(fov))
-    if bp.has_attribute("motion_blur_intensity"): bp.set_attribute("motion_blur_intensity", "0")
+    photo(bp)
     s = world.spawn_actor(bp, carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=yaw, pitch=pitch)),
                           attach_to=ego)
     s.listen(q.put); return s
 
+bb = ego.bounding_box; ex, ey = bb.extent.x, bb.extent.y; bx = bb.location.x
+print(f"ego bbox: length {2 * ex:.2f} m, width {2 * ey:.2f} m, height {2 * bb.extent.z:.2f} m, centre x {bx:.2f}")
+RIG = {"front": (bx + ex + 0.05, 0.00, 0.55, 0, -27), "rear": (bx - ex - 0.05, 0.00, 0.88, 180, -37),
+       "left": (0.55, ey + 0.08, 0.95, 90, -37), "right": (0.55, -(ey + 0.08), 0.95, -90, -42)}
 sensors, queues = [], {}
 for name, (x, y, z, yaw, pitch) in RIG.items():
     for fk, (dy, dp) in FACES.items():
@@ -82,7 +94,7 @@ for name, fk, x, y, z, yaw, pitch, dy, dp, q in sensors:
     Rf = rot(dy, dp)                                                        # face in rig-camera frame
     M = Rr @ Rf; fy_, fp_, fr_ = to_ypr(M)
     bp = bl.find("sensor.camera.rgb"); bp.set_attribute("image_size_x", str(FACE)); bp.set_attribute("image_size_y", str(FACE))
-    bp.set_attribute("fov", "90"); bp.set_attribute("motion_blur_intensity", "0")
+    bp.set_attribute("fov", "90"); photo(bp)
     s = world.spawn_actor(bp, carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=fy_, pitch=fp_, roll=ROLL_SIGN * fr_)), attach_to=ego)
     s.listen(q.put); actors.append(s)
 # chase camera (GT) + its depth
@@ -139,9 +151,15 @@ for i in range(NF):
     np.save(f"{out}/chase/{i:04d}_depth.npy", depth.astype(np.float16))
     if i % 20 == 0: print(f"frame {i}/{NF} ({(time.time() - t0) / (i + 1):.2f} s/frame), speed {poses[-1]['speed']:.1f} m/s", flush=True)
 json.dump(poses, open(f"{out}/poses.json", "w"))
+for s_ in actors:                              # stop sensor streams first (live callbacks abort the client at exit)
+    try: s_.stop()
+    except Exception: pass
 for c in ctrls:
     try: c.stop()
     except Exception: pass
-client.apply_batch([carla.command.DestroyActor(a) for a in actors + ctrls + walkers + npcs + [ego]])
-settings.synchronous_mode = False; world.apply_settings(settings)
-print("done")
+world.tick()
+client.apply_batch_sync([carla.command.DestroyActor(a) for a in actors + ctrls + walkers + npcs + [ego]])
+world.tick()
+settings.synchronous_mode = False; world.apply_settings(settings); tm.set_synchronous_mode(False)
+print("done", flush=True)
+os._exit(0)
