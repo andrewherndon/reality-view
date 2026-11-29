@@ -52,6 +52,15 @@ pinned back; apex `list[int]` annotation → `List[int]`; weights via hf_transfe
   basketball hoop becomes a bare post. Ground keeps some of A's streak structure (it follows the cache).
 - Upper bound / teacher, not a live path: minutes per clip; a live version is a distilled causal student.
 
+**Distillation pilot (`tests/distill/`, `figures/finetune-pilot.jpg`).** Fixer fine-tuned 50 min (5,300 steps,
+L40S) on 4,507 Argoverse 2 (render → real photo) pairs from 29 drives; 2 drives held out. Held-out metrics improved a lot
+(L2 0.54 → 0.10, L2 in holes 0.97 → 0.09, LPIPS 0.61 → 0.49) but the images got worse: holes become a grey average,
+real detail is blurred away, and a fine grid pattern covers everything; on the yard chase frame it destroyed the
+image. Classic regression-to-the-mean from an L2-dominated loss with no adversarial term, at a learning rate that
+also damaged the pretrained detail. Fixer's own recipe uses a GAN discriminator, CLIP and Gram losses for this
+reason. Lessons for run 2: Fixer's full loss (GAN + LPIPS + Gram), lower LR / LoRA-style partial training, loss on
+holes vs. rest balanced, more drives, and an image check every few hundred steps, not just L2.
+
 **S — screen-space pipeline (Compare stage 6; `tests/screen/`, `figures/screen-space-pipeline.jpg`).** Everything on the
 chase frame itself: A's camera pixels at the chase camera (37 % holes; 12 % of the frame below 0.7× screen resolution =
 the streaks) → pass 1: SDXL inpainting of the holes, conditioned on the frame + the real car photos via IP-Adapter

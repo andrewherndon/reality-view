@@ -21,7 +21,8 @@ ap.add_argument("--timestep", type=int, default=250); ap.add_argument("--hole_we
 ap.add_argument("--val_logs", default="")          # comma list of 8-char log prefixes held out
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 
-names = sorted(p[:-7] for p in glob.glob(f"{a.pairs}/*_in.png"))
+names = sorted(p[:-7] for p in glob.glob(f"{a.pairs}/*_in.png")
+               if all(os.path.exists(p[:-7] + s) and os.path.getsize(p[:-7] + s) > 0 for s in ("_gt.png", "_valid.png", "_hole.png")))
 val = [n for n in names if os.path.basename(n)[:8] in a.val_logs.split(",")]
 train = [n for n in names if n not in set(val)]
 print(f"{len(train)} train pairs, {len(val)} val pairs", flush=True)
