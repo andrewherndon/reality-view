@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reality View — training monitor</title>
+<style>
+  :root { --bg:#0d0f12; --card:#151920; --line:#2a2f37; --text:#e9ecf1; --mute:#9aa3af; --A:#4ea1ff; --B:#ef8a3a; --good:#3fbf7f; --bad:#e5534b; }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,system-ui,sans-serif; }
+  header { padding:16px 20px 6px; display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; } .mute { color:var(--mute); font-size:12px; }
+  main { padding:8px 20px 30px; display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .card h2 { font-size:14px; margin:0 0 8px; display:flex; gap:8px; align-items:center; }
+  .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .kv { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:8px 0; }
+  .kv div { background:#0f1217; border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+  .kv b { display:block; font-size:16px; } .kv span { font-size:11px; color:var(--mute); }
+  .bar { height:8px; background:#0f1217; border-radius:4px; overflow:hidden; border:1px solid var(--line); }
+  .bar > i { display:block; height:100%; }
+  .pill { font-size:11px; padding:2px 8px; border-radius:10px; border:1px solid var(--line); color:var(--mute); }
+  .pill.run { color:var(--good); border-color:var(--good); } .pill.stop { color:var(--bad); border-color:var(--bad); }
+  pre { background:#0f1217; border:1px solid var(--line); border-radius:8px; padding:8px; font-size:11px; color:#c9d1d9;
+        white-space:pre-wrap; max-height:150px; overflow:auto; margin:8px 0 0; }
+  svg text { fill:var(--mute); font-size:10px; } .wide { grid-column:1/-1; }
+  .snap img { width:100%; border-radius:8px; border:1px solid var(--line); }
+  .legend { display:flex; gap:12px; font-size:12px; color:var(--mute); margin-bottom:4px; }
+  .note { font-size:12px; color:var(--mute); margin:4px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Training monitor · arm A vs arm B</h1>
+  <span class="mute" id="upd">loading…</span>
+  <span class="mute">auto-refreshes every 60 s · data pulled by <code>tests/distill/monitor/fetch.py</code></span>
+</header>
+<main id="main"></main>
+<script>
+const COL = { A: "var(--A)", B: "var(--B)" };
+const fmt = (v, d = 3) => (v === null || v === undefined || Number.isNaN(v)) ? "–" : (+v).toFixed(d);
+function chart(title, series, opts = {}) {
+  // series: [{name, color, pts:[[x,y],...], dash}]
+  const W = 560, H = 190, L = 44, R = 10, T = 22, B = 24;
+  const all = series.flatMap((s) => s.pts).filter((p) => Number.isFinite(p[1]));
+  if (!all.length) return `<div class="card"><h2>${title}</h2><div class="mute">no data yet</div></div>`;
+  let x0 = Math.min(...all.map((p) => p[0])), x1 = Math.max(...all.map((p) => p[0]));
+  let y0 = Math.min(...all.map((p) => p[1])), y1 = Math.max(...all.map((p) => p[1]));
+  if (x1 === x0) x1 = x0 + 1; const pad = (y1 - y0) * 0.08 || Math.abs(y1) * 0.05 || 1; y0 -= pad; y1 += pad;
+  const sx = (x) => L + (x - x0) / (x1 - x0) * (W - L - R), sy = (y) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  let g = "";
+  for (let k = 0; k <= 4; k++) { const y = y0 + (y1 - y0) * k / 4; g += `<line x1="${L}" x2="${W - R}" y1="${sy(y)}" y2="${sy(y)}" stroke="#222831"/><text x="4" y="${sy(y) + 3}">${y.toPrecision(3)}</text>`; }
+  for (let k = 0; k <= 4; k++) { const x = x0 + (x1 - x0) * k / 4; g += `<text x="${sx(x) - 10}" y="${H - 6}">${Math.round(x)}</text>`; }
+  const lines = series.map((s) => {
+    const p = s.pts.filter((q) => Number.isFinite(q[1]));
+    if (!p.length) return "";
+    const d = p.map((q, i) => `${i ? "L" : "M"}${sx(q[0]).toFixed(1)},${sy(q[1]).toFixed(1)}`).join("");
+    const dots = p.length < 40 ? p.map((q) => `<circle cx="${sx(q[0])}" cy="${sy(q[1])}" r="2.5" fill="${s.color}"/>`).join("") : "";
+    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="1.8" ${s.dash ? 'stroke-dasharray="4 4"' : ""}/>${dots}`;
+  }).join("");
+  const leg = series.map((s) => `<span><span class="dot" style="background:${s.color}"></span> ${s.name}</span>`).join("");
+  return `<div class="card"><h2>${title}</h2><div class="legend">${leg}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%">${g}${lines}</svg>${opts.note ? `<div class="note">${opts.note}</div>` : ""}</div>`;
+}
+function smooth(pts, k = 5) { return pts.map((p, i) => { const w = pts.slice(Math.max(0, i - k + 1), i + 1); return [p[0], w.reduce((a, q) => a + q[1], 0) / w.length]; }); }
+function armCard(n, a) {
+  if (a.error) return `<div class="card"><h2><span class="dot" style="background:${COL[n]}"></span>Arm ${n}</h2><div class="mute">${a.error}</div></div>`;
+  const s = a.steps.length ? a.steps[a.steps.length - 1] : null, pct = s ? s.step / a.total_steps * 100 : 0;
+  const e = a.evals.length ? a.evals[a.evals.length - 1] : {}, e0 = a.evals[0] || {};
+  const st = a.done ? "done" : a.status, cls = a.done ? "" : a.status === "running" ? "run" : "stop";
+  return `<div class="card"><h2><span class="dot" style="background:${COL[n]}"></span>Arm ${n} <span class="pill ${cls}">${st}</span>
+      <span class="mute">${a.desc} · ${a.host}</span></h2>
+    <div class="bar"><i style="width:${pct}%;background:${COL[n]}"></i></div>
+    <div class="kv">
+      <div><span>step</span><b>${s ? s.step : 0}<span> / ${a.total_steps}</span></b></div>
+      <div><span>speed · ETA</span><b>${s ? s.s_per_step.toFixed(2) + " s" : "–"}<span> · ${a.eta_h != null ? a.eta_h.toFixed(1) + " h" : "–"}</span></b></div>
+      <div><span>learning rate</span><b>${s ? s.lr.toExponential(1) : "–"}</b></div>
+      <div><span>GPU util · mem · °C</span><b>${a.gpu ? a.gpu.util + "%" : "–"}<span> ${a.gpu ? (a.gpu.mem_used / 1024).toFixed(0) + "/" + (a.gpu.mem_total / 1024).toFixed(0) + " GB · " + a.gpu.temp + "°" : ""}</span></b></div>
+      <div><span>CARLA hole LPIPS ↓</span><b>${fmt(e.carla_lpips_hole)}<span> (start ${fmt(e0.carla_lpips_hole)})</span></b></div>
+      <div><span>CARLA camera-px PSNR ↑</span><b>${fmt(e.carla_psnr_cov, 2)}<span> (identity ${fmt(e.carla_psnr_cov_identity, 2)})</span></b></div>
+      <div><span>CARLA hole flicker ↓</span><b>${fmt(e.carla_flicker_hole, 1)}<span> (start ${fmt(e0.carla_flicker_hole, 1)})</span></b></div>
+      <div><span>checkpoints · disk free</span><b>${a.ckpts}<span> · ${a.disk_free}</span></b></div>
+    </div>
+    <div class="mute">target ${a.args.target} · prefill ${a.args.prefill} · LR ${a.args.lr} · accum ${a.args.accum} · decoder ${a.args.train_decoder ? "trained" : "frozen"} · LPIPS ${a.args.lambda_lpips} · GAN ${a.args.lambda_gan} from ${a.args.gan_start}</div>
+    ${a.events.length ? `<pre>${a.events.slice(-6).join("\n")}</pre>` : ""}
+    <pre>${a.tail.join("\n").replace(/EVAL \{.*\}/g, "EVAL {…}")}</pre></div>`;
+}
+async function refresh() {
+  let st; try { st = await (await fetch("train/status.json?t=" + Date.now())).json(); } catch (e) { document.getElementById("upd").textContent = "no status.json yet — run fetch.py"; return; }
+  const age = (Date.now() - new Date(st.updated.replace(" ", "T"))) / 60000;
+  document.getElementById("upd").innerHTML = `updated ${st.updated} (${age.toFixed(0)} min ago)${age > 6 ? ' — <b style="color:var(--bad)">stale: is fetch.py running?</b>' : ""}`;
+  const A = st.arms;
+  const ser = (key, from = "evals", f = (v) => v) => Object.entries(A).filter(([, a]) => a[from]).map(([n, a]) => ({ name: "arm " + n, color: COL[n], pts: a[from].map((r) => [r.step, f(r[key])]) }));
+  const idn = Object.entries(A).filter(([, a]) => a.evals && a.evals.length).slice(0, 1).map(([, a]) => ({ name: "identity (render alone)", color: "#777", dash: true, pts: a.evals.map((r) => [r.step, r.carla_psnr_cov_identity]) }));
+  const loss = Object.entries(A).filter(([, a]) => a.steps).flatMap(([n, a]) => [{ name: `arm ${n} L2`, color: COL[n], pts: smooth(a.steps.map((r) => [r.step, r.l2])) }]);
+  const lp = Object.entries(A).filter(([, a]) => a.steps).map(([n, a]) => ({ name: `arm ${n} LPIPS`, color: COL[n], pts: smooth(a.steps.map((r) => [r.step, r.lpips])) }));
+  const boxes = Object.entries(st.boxes || {}).map(([n, b]) => `<div><b>${n}</b> <span class="mute">${b.host}</span> — ${b.info}</div>`).join("");
+  document.getElementById("main").innerHTML =
+    Object.entries(A).map(([n, a]) => armCard(n, a)).join("") +
+    chart("CARLA ground truth · hole LPIPS (lower = better fills)", ser("carla_lpips_hole"), { note: "The real task: your fisheye rig, the chase view, scored against the true chase frame." }) +
+    chart("CARLA ground truth · camera-pixel PSNR (higher = better; must stay ≥ identity)", [...ser("carla_psnr_cov"), ...idn], { note: "Stop rule: >1 dB below identity twice → the run aborts (it would be damaging real pixels)." }) +
+    chart("CARLA · flicker in holes (lower = steadier)", ser("carla_flicker_hole", "evals"), { note: "GT-gated: previous output warped with true depth, only where the true scene is static." }) +
+    chart("AV2 validation · hole LPIPS (300 pairs, 2 held-out drives)", ser("val_hole_lpips")) +
+    chart("AV2 validation · camera-pixel LPIPS vs identity", [...ser("val_cov_lpips"), ...Object.entries(A).filter(([, a]) => a.evals && a.evals.length).slice(0, 1).map(([, a]) => ({ name: "identity", color: "#777", dash: true, pts: a.evals.map((r) => [r.step, r.val_idn_cov_lpips]) }))]) +
+    chart("Training loss · L2 (running mean)", loss) + chart("Training loss · LPIPS (running mean)", lp) +
+    Object.entries(A).filter(([, a]) => a.snap).map(([n, a]) => `<div class="card snap wide"><h2><span class="dot" style="background:${COL[n]}"></span>Arm ${n} · latest snapshot <span class="mute">${a.snap_name} — rows: yard frame, 2 AV2 val frames (input | output), 2 CARLA frames (input | output | ground truth)</span></h2><img src="${a.snap}?t=${Date.now()}"></div>`).join("") +
+    `<div class="card wide"><h2>Other boxes</h2>${boxes || '<span class="mute">–</span>'}</div>`;
+}
+refresh(); setInterval(refresh, 60000);
+</script>
+</body>
+</html>
