@@ -114,6 +114,8 @@ def lidar_scale(depth, fr, L):
         pc = L @ E[:3, :3].T + E[:3, 3]; z = pc[:, 2]; ok = z > 1
         uv = pc[ok, :2] / z[ok, None] @ K[:2, :2].T + K[:2, 2]; h, w = d.shape
         inb = (uv[:, 0] >= 0) & (uv[:, 0] < w) & (uv[:, 1] >= 0) & (uv[:, 1] < h)
+        vm = cv2.resize(fr[c]["valid"], (w, h), interpolation=cv2.INTER_NEAREST)       # ignore lidar points that land in
+        inb[inb] &= vm[uv[inb, 1].astype(int), uv[inb, 0].astype(int)] > 0              # the padding (biased front cam +5 %)
         dd = d[uv[inb, 1].astype(int), uv[inb, 0].astype(int)]; good = dd > 0.1
         depth[c] = (d * np.median(z[ok][inb][good] / dd[good]), K)
 

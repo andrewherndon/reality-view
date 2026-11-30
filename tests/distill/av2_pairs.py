@@ -15,9 +15,10 @@ from PIL import Image
 from depth_anything_3.api import DepthAnything3
 from av2_geom import CAMS, SQ, Log, Renderer, depth_for, lidar_scale, se3
 
-split, log, out = sys.argv[1:4]; NSRC = int(sys.argv[4]) if len(sys.argv) > 4 else 6
+split, log, out = sys.argv[1:4]; NSRC = int(sys.argv[4]) if len(sys.argv) > 4 else 20
 RW, RH = 960, 720
-MIN_D, MAX_D = 4.0, 12.0
+MIN_D, MAX_D = 2.0, 10.0          # review: 4–12 m gave 7–25 px (up to 95 px) input/target misalignment
+MAX_GAP_S = 2.0                   # review: distance-only choice gave gaps up to 15 s (shadows, unannotated movers change)
 os.makedirs(out, exist_ok=True)
 L = Log(split, log)
 ann = pd.read_feather(io.BytesIO(L.cat("annotations.feather")))
@@ -52,11 +53,20 @@ def cuboids(t):
         res[r.track_uuid] = (s * [r.length_m, r.width_m, r.height_m]) @ M[:3, :3].T + M[:3, 3]
     return res
 
-def poly_mask(corners_list, K, cam_from_city, W, H):
+EDGES = [(a, b) for a in range(8) for b in range(a + 1, 8) if bin(a ^ b).count("1") == 1]   # 12 cuboid edges
+def poly_mask(corners_list, K, cam_from_city, W, H, near=0.3):
+    """moving-object mask: cuboids clipped against the camera's near plane (not just dropping corners behind it,
+    which shrank the hull for objects straddling the camera plane)"""
     m = np.zeros((H, W), np.uint8)
     for P in corners_list:
-        q = P @ cam_from_city[:3, :3].T + cam_from_city[:3, 3]; q = q[q[:, 2] > 0.5]
+        c = P @ cam_from_city[:3, :3].T + cam_from_city[:3, 3]
+        q = [c[i] for i in range(8) if c[i, 2] > near]
+        for a_, b_ in EDGES:
+            za, zb = c[a_, 2], c[b_, 2]
+            if (za > near) != (zb > near):
+                t = (near - za) / (zb - za); q.append(c[a_] + t * (c[b_] - c[a_]))
         if len(q) < 3: continue
+        q = np.array(q)
         uv = q[:, :2] / q[:, 2:] @ K[:2, :2].T + K[:2, 2]
         cv2.fillConvexPoly(m, cv2.convexHull(np.clip(uv, -4 * W, 4 * W).astype(np.int32)), 1)
     return cv2.dilate(m, np.ones((15, 15), np.uint8)) > 0
@@ -70,8 +80,11 @@ for si in src_idx:
     fr = L.frame(ts); depth = depth_for(model, fr); lidar_scale(depth, fr, L.lidar_ref(ts)); R = Renderer(fr, depth)
     box_s = cuboids(ts)
     dist = np.array([np.linalg.norm(L.city_from_ego(int(t))[:2, 3] - Cs[:2, 3]) for t in T0])
-    fwd = [i for i in range(si + 1, len(T0)) if MIN_D <= dist[i] <= MAX_D]; bwd = [i for i in range(si) if MIN_D <= dist[i] <= MAX_D]
-    picks = fwd[:: max(1, len(fwd) // 2)][:2] + bwd[:: max(1, len(bwd) // 2)][:2]
+    gap = np.abs(T0.astype(np.int64) - ts) / 1e9
+    ok_t = (dist >= MIN_D) & (dist <= MAX_D) & (gap <= MAX_GAP_S)
+    fwd = [i for i in range(si + 1, len(T0)) if ok_t[i]]; bwd = [i for i in range(si) if ok_t[i]]
+    rng_ = np.random.default_rng(int(si))                           # one random forward + one random backward target
+    picks = ([int(rng_.choice(fwd))] if fwd else []) + ([int(rng_.choice(bwd))] if bwd else [])
     for ti in picks:
         tt = int(T0[ti]); box_t = cuboids(tt)
         moving = [k for k in set(box_s) | set(box_t)
@@ -92,7 +105,8 @@ for si in src_idx:
             Image.fromarray(cv2.resize(real, (OW, OH), interpolation=cv2.INTER_AREA)).save(f"{out}/{name}_gt.png")
             Image.fromarray((hole * 255).astype(np.uint8)).save(f"{out}/{name}_hole.png")
             Image.fromarray((valid * 255).astype(np.uint8)).save(f"{out}/{name}_valid.png")
-            meta.append({"name": name, "moved_m": float(dist[ti]), "holes": float(hole.mean()), "moving_px": float(mov.mean())})
+            meta.append({"name": name, "moved_m": float(dist[ti]), "gap_s": float(gap[ti]), "holes": float(hole.mean()),
+                         "moving_px": float(mov.mean())})
             npair += 1
     torch.cuda.empty_cache()
     print(f"source {si}: {npair} pairs so far", flush=True)

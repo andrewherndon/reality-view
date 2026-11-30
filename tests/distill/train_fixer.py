@@ -1,132 +1,242 @@
-"""Fine-tune NVIDIA Fixer on (A-style render, real photo) pairs from Argoverse 2, so it learns to FILL holes and fix
-smears, not just clean up. Masked L2 + LPIPS (own-car pixels of the target excluded), full transformer trained,
-VAE frozen, bf16 autocast, random 512x512 crops. Writes checkpoints in Fixer's format (state_dict_unet/vae) so
-inference_pretrained_model.py can load them.
+"""Fine-tune NVIDIA Fixer as a one-step fill+fix model for the chase view (v4, after the training-plan review).
+(The run-1..3 trainer is kept as train_fixer_v3.py.)
 
-    cd ~/Fixer/src && python ~/rv/train_fixer.py --pairs ~/rv/pairs --out ~/rv/ft1 --minutes 50
+Changes vs runs 1–3 (research/TRAINING_PLAN_REVIEW.md):
+- Fixer's documented recipe as the base: LR 2e-5 with linear warmup, L2 1.0 + LPIPS (default 1.0), no Gram, GAN off
+  or small and late; full frames (no 512² crops) with gradient accumulation; optional trainable VAE decoder.
+- Targets: --target _gt (real photo) or _gta (flow-aligned to the render on covered pixels, align_targets.py); with
+  --use_trust, covered pixels whose alignment couldn't be verified get weight --untrusted_w.
+- Exposure: the target is gain-matched (per channel, clamped 0.7–1.4) to the input on covered valid pixels.
+- Evaluation: fixed seeded 300 val pairs across ALL val drives + 200 train pairs; covered and hole metrics separately;
+  identity baseline; CARLA ground-truth score (the real task) incl. a GT-gated temporal metric; snapshots.
+- Checkpoints every --ckpt_every optimizer steps (kept). Stop rules: abort if CARLA covered PSNR is >1 dB below
+  identity at two consecutive evals; halve LR when val hole-LPIPS hasn't improved ≥1 % in 3 evals; stop after 2 halvings.
+- Running-mean logging; all args + --tag (git hash) in log.txt; summary.txt at the end.
+
+    cd ~/Fixer/src && python ~/rv/train_fixer.py --pairs ~/rv/data3/pairs --out ~/rv/armB --target _gta --use_trust \\
+        --val_logs a,b --carla_bench ~/rv/carla/bench1 --carla_run ~/rv/carla/run1 --steps 8000 --full_frame --accum 4 --train_decoder
 """
-import argparse, glob, os, random, sys, time, json
-import numpy as np, torch, torch.nn.functional as F
+import argparse, glob, json, math, os, random, sys, time
+import numpy as np, torch, cv2
 from PIL import Image
 import lpips
-sys.path.insert(0, os.path.expanduser("~/Fixer/src"))
-import transformer_engine  # noqa: F401  (Fixer imports it before the model)
+sys.path.insert(0, os.path.expanduser("~/Fixer/src")); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import transformer_engine  # noqa: F401
 from pix2pix_turbo_nocond_cosmos_base_faster_tokenizer import Pix2Pix_Turbo
+import evalkit
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--pairs", required=True); ap.add_argument("--out", required=True)
-ap.add_argument("--minutes", type=float, default=50); ap.add_argument("--bs", type=int, default=2)
-ap.add_argument("--lr", type=float, default=1e-5); ap.add_argument("--crop", type=int, default=512)
-ap.add_argument("--timestep", type=int, default=250); ap.add_argument("--hole_weight", type=float, default=2.0)
-ap.add_argument("--val_logs", required=True, help="comma list of 8-char log prefixes held out for validation")
-ap.add_argument("--lambda_l2", type=float, default=1.0); ap.add_argument("--lambda_lpips", type=float, default=5.0)
-ap.add_argument("--lambda_gram", type=float, default=1.0); ap.add_argument("--gram_warmup", type=int, default=300)
-ap.add_argument("--lambda_gan", type=float, default=0.5); ap.add_argument("--lr_disc", type=float, default=1e-5)
-ap.add_argument("--snap", default="", help="comma list of input pngs visualised every 500 steps")
+ap.add_argument("--pairs", required=True); ap.add_argument("--out", required=True); ap.add_argument("--tag", default="")
+ap.add_argument("--init", default="/work/models/pretrained/pretrained_fixer.pkl")
+ap.add_argument("--steps", type=int, default=8000, help="optimizer steps"); ap.add_argument("--max_hours", type=float, default=99)
+ap.add_argument("--full_frame", action="store_true"); ap.add_argument("--crop", type=int, default=512)
+ap.add_argument("--accum", type=int, default=4); ap.add_argument("--lr", type=float, default=2e-5)
+ap.add_argument("--warmup", type=int, default=250); ap.add_argument("--train_decoder", action="store_true")
+ap.add_argument("--target", default="_gt", choices=["_gt", "_gta"]); ap.add_argument("--use_trust", action="store_true")
+ap.add_argument("--untrusted_w", type=float, default=0.25); ap.add_argument("--hole_weight", type=float, default=2.0)
+ap.add_argument("--prefill", default="black", choices=["black", "blur"])
+ap.add_argument("--lambda_l2", type=float, default=1.0); ap.add_argument("--lambda_lpips", type=float, default=1.0)
+ap.add_argument("--lambda_gram", type=float, default=0.0); ap.add_argument("--lambda_gan", type=float, default=0.1)
+ap.add_argument("--gan_start", type=int, default=1000); ap.add_argument("--lr_disc", type=float, default=1e-5)
+ap.add_argument("--timestep", type=int, default=250)
+ap.add_argument("--val_logs", required=True, help="comma list of 8-char drive prefixes held out")
+ap.add_argument("--n_val", type=int, default=300); ap.add_argument("--n_train_eval", type=int, default=200)
+ap.add_argument("--eval_every", type=int, default=1000); ap.add_argument("--ckpt_every", type=int, default=1000)
+ap.add_argument("--carla_bench", default=""); ap.add_argument("--carla_run", default=""); ap.add_argument("--carla_every", type=int, default=2)
+ap.add_argument("--snap", default="", help="comma list of extra input pngs shown in snapshots (e.g. the yard frame)")
+ap.add_argument("--no_stop_rules", action="store_true"); ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--workers", type=int, default=6); ap.add_argument("--smoke", type=int, default=0, help="run N steps, report memory, exit")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
+random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed)
+log = open(f"{a.out}/log.txt", "a")
+def say(s): print(s, flush=True); log.write(s + "\n"); log.flush()
+say(f"== start {time.strftime('%Y-%m-%d %H:%M:%S')} tag={a.tag}\nargs: {json.dumps(vars(a))}")
 
-names = sorted(p[:-7] for p in glob.glob(f"{a.pairs}/*_in.png")
-               if all(os.path.exists(p[:-7] + s) and os.path.getsize(p[:-7] + s) > 0 for s in ("_gt.png", "_valid.png", "_hole.png")))
-val = [n for n in names if os.path.basename(n)[:8] in a.val_logs.split(",")]
-train = [n for n in names if n not in set(val)]
-print(f"{len(train)} train pairs, {len(val)} val pairs", flush=True)
-assert val, f"no validation pairs for --val_logs {a.val_logs}"
+# ---------------------------------------------------------------- data
+names = sorted(p[:-10] for p in glob.glob(f"{a.pairs}/*_valid.png")
+               if all(os.path.exists(p[:-10] + s) for s in ("_in.png", "_gt.png", "_hole.png", a.target + ".png")))
+vl = set(a.val_logs.split(","))
+val_all = [n for n in names if os.path.basename(n)[:8] in vl]; train = [n for n in names if os.path.basename(n)[:8] not in vl]
+assert val_all, f"no validation pairs for --val_logs {a.val_logs}"
+rs = random.Random(1234); val = rs.sample(val_all, min(a.n_val, len(val_all))); tr_eval = rs.sample(train, min(a.n_train_eval, len(train)))
+say(f"{len(train)} train pairs from {len({os.path.basename(n)[:8] for n in train})} drives; val {len(val)} of {len(val_all)} "
+    f"(from {len({os.path.basename(n)[:8] for n in val})} drives / {len({os.path.basename(n)[:12] for n in val})} source frames)")
 
-def load(n, crop=None):
-    x = np.asarray(Image.open(n + "_in.png").convert("RGB")); y = np.asarray(Image.open(n + "_gt.png").convert("RGB"))
-    v = np.asarray(Image.open(n + "_valid.png")) > 127; h = np.asarray(Image.open(n + "_hole.png")) > 127
+def rd(n, s, grey=False):
+    im = cv2.imread(f"{n}{s}.png", 0 if grey else cv2.IMREAD_COLOR)
+    return im if grey else cv2.cvtColor(im, cv2.COLOR_BGR2RGB)
+
+def gain_match(x, y, cov):
+    if cov.sum() > 1000:                                         # exposure: target gain-matched to the input (review Q5.2)
+        g = np.clip(np.median(x[cov].astype(np.float32), 0) / np.maximum(np.median(y[cov].astype(np.float32), 0), 1), 0.7, 1.4)
+        y = np.clip(y.astype(np.float32) * g, 0, 255).astype(np.uint8)
+    return y
+
+def load(n, target, crop=None, flip=False):
+    x = rd(n, "_in"); y = rd(n, target); hole = rd(n, "_hole", True) > 127; v = rd(n, "_valid", True) > 127
+    y = gain_match(x, y, ~hole & v)
+    w = v.astype(np.float32) * np.where(hole, a.hole_weight, 1.0)
+    if a.use_trust and target == "_gta" and os.path.exists(f"{n}_trust.png"):
+        tr = rd(n, "_trust", True) > 127
+        w = np.where(~hole & ~tr, w * a.untrusted_w, w)
+    x = evalkit.prefill(x, hole, a.prefill)
     if crop:
         H, W = x.shape[:2]; t, l = random.randint(0, H - crop), random.randint(0, W - crop)
-        x, y, v, h = (z[t:t + crop, l:l + crop] for z in (x, y, v, h))
-        if random.random() < 0.5: x, y, v, h = (z[:, ::-1] for z in (x, y, v, h))
+        x, y, w, v, hole = (z[t:t + crop, l:l + crop] for z in (x, y, w, v, hole))
+    if flip: x, y, w, v, hole = (z[:, ::-1] for z in (x, y, w, v, hole))
     T = lambda z: torch.tensor(np.ascontiguousarray(z), dtype=torch.float32).permute(2, 0, 1) / 127.5 - 1
-    return T(x), T(y), torch.tensor(np.ascontiguousarray(v), dtype=torch.float32)[None], \
-        torch.tensor(np.ascontiguousarray(h), dtype=torch.float32)[None]
+    M = lambda z: torch.tensor(np.ascontiguousarray(z), dtype=torch.float32)[None]
+    return T(x), T(y), M(w), M(v.astype(np.float32)), M(hole.astype(np.float32))
 
-def batch(ns, crop):
-    xs = [load(n, crop) for n in ns]
-    return [torch.stack(z).cuda() for z in zip(*xs)]
+class DS(torch.utils.data.Dataset):
+    def __len__(self): return 10 ** 9
+    def __getitem__(self, _):
+        n = random.choice(train); return load(n, a.target, None if a.full_frame else a.crop, random.random() < 0.5)
+def wi(k): random.seed(a.seed * 1000 + k + int(time.time()))
+dl = iter(torch.utils.data.DataLoader(DS(), batch_size=1, num_workers=a.workers, worker_init_fn=wi, prefetch_factor=4))
 
-net = Pix2Pix_Turbo(pretrained_path="/work/models/pretrained/pretrained_fixer.pkl", timestep=a.timestep, batch_size=a.bs)
-net.vae.requires_grad_(False); net.vae.eval()
-params = [p for p in net.unet.parameters() if p.requires_grad]
-opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=1e-2)
-lp = lpips.LPIPS(net="vgg").cuda().eval().requires_grad_(False)
-import torchvision, vision_aided_loss
-from utils.style_loss import style_loss
-net_vgg = torchvision.models.vgg16(weights="DEFAULT").features.cuda().eval().requires_grad_(False)
-vgg_norm = torchvision.transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
+# ---------------------------------------------------------------- model
+net = Pix2Pix_Turbo(pretrained_path=a.init, timestep=a.timestep, batch_size=1)
+for p_ in net.vae.parameters(): p_.requires_grad_(False)          # TorchScript submodules: set per parameter
+net.vae.eval()
+groups = [{"params": [p for p in net.unet.parameters() if p.requires_grad], "lr": a.lr}]
+if a.train_decoder:
+    for p_ in net.vae.decoder.parameters(): p_.requires_grad_(True)
+    net.vae.decoder.train()
+    groups.append({"params": list(net.vae.decoder.parameters()), "lr": a.lr})
+params = [p for g in groups for p in g["params"]]
+opt = torch.optim.AdamW(groups, lr=a.lr, weight_decay=1e-2)
+lp = lpips.LPIPS(net="vgg", verbose=False).cuda().eval().requires_grad_(False)
+net_vgg = None
+if a.lambda_gram > 0:
+    import torchvision
+    from utils.style_loss import style_loss
+    net_vgg = torchvision.models.vgg16(weights="DEFAULT").features.cuda().eval().requires_grad_(False)
+    vgg_norm = torchvision.transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
 disc = None
 if a.lambda_gan > 0:
+    import vision_aided_loss
     disc = vision_aided_loss.Discriminator(cv_type="clip", loss_type="multilevel_sigmoid_s", device="cuda").cuda()
     disc.requires_grad_(True); disc.cv_ensemble.requires_grad_(False)
     opt_d = torch.optim.AdamW([p for p in disc.parameters() if p.requires_grad], lr=a.lr_disc, weight_decay=1e-2)
+say(f"trainable: DiT {sum(p.numel() for p in groups[0]['params']) / 1e6:.0f}M" +
+    (f" + decoder {sum(p.numel() for p in groups[1]['params']) / 1e6:.0f}M" if a.train_decoder else "") + f"; GAN {'on' if disc else 'off'}")
 
-def loss_fn(pred, y, v, h):
-    w = v * (1 + (a.hole_weight - 1) * h)                       # own car excluded, holes weighted up
-    l2 = ((pred - y) ** 2 * w).sum() / (w.sum() * 3 + 1e-6)
-    pm = pred * v + y * (1 - v)                                 # LPIPS only sees valid pixels
-    return l2, lp(pm.float(), y.float()).mean()
-
-@torch.no_grad()
-def evaluate(k=24):
-    net.unet.eval(); r = []
-    for n in val[:k]:
-        x, y, v, h = batch([n], None)
-        H, W = x.shape[-2:]; Hc, Wc = H // 16 * 16, W // 16 * 16
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            p = net(x[..., :Hc, :Wc].repeat(a.bs, 1, 1, 1))[:1]          # model's condition is built for batch a.bs
-        l2, lpv = loss_fn(p.float().clamp(-1, 1), y[..., :Hc, :Wc], v[..., :Hc, :Wc], h[..., :Hc, :Wc])
-        hm = h[..., :Hc, :Wc] * v[..., :Hc, :Wc]
-        l2h = (((p.float().clamp(-1, 1) - y[..., :Hc, :Wc]) ** 2) * hm).sum() / (hm.sum() * 3 + 1e-6)
-        r.append((l2.item(), lpv.item(), l2h.item()))
-    net.unet.train(); return np.mean(r, 0)
-
-@torch.no_grad()
-def snapshot(step):
-    net.unet.eval(); tiles = []
-    for pth in a.snap.split(","):
-        x = torch.tensor(np.asarray(Image.open(pth).convert("RGB")), dtype=torch.float32).permute(2, 0, 1)[None].cuda() / 127.5 - 1
-        H, W = x.shape[-2:]; x = x[..., : H // 16 * 16, : W // 16 * 16]
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            p = net(x.repeat(a.bs, 1, 1, 1))[:1].float().clamp(-1, 1)
-        t = ((torch.cat([x, p], -1)[0].permute(1, 2, 0).cpu().numpy() + 1) * 127.5).astype(np.uint8)
-        im = Image.fromarray(t); im.thumbnail((1600, 600)); tiles.append(im)
-    Wt = max(t.width for t in tiles); S = Image.new("RGB", (Wt, sum(t.height for t in tiles)))
-    y0 = 0
-    for t in tiles: S.paste(t, (0, y0)); y0 += t.height
-    S.save(f"{a.out}/snap_{step:05d}.jpg", quality=85); net.unet.train()
-
-log = open(f"{a.out}/log.txt", "a")
-def say(s): print(s, flush=True); log.write(s + "\n"); log.flush()
-net.timesteps = torch.tensor([a.timestep] * a.bs, device="cuda")
-e0 = evaluate(); say(f"step 0 (zero-shot Fixer): val L2 {e0[0]:.4f}  LPIPS {e0[1]:.4f}  L2-in-holes {e0[2]:.4f}")
-t0 = time.time(); step = 0
-while time.time() - t0 < a.minutes * 60:
-    net.timesteps = torch.tensor([a.timestep] * a.bs, device="cuda")
-    x, y, v, h = batch(random.sample(train, a.bs), a.crop)
+def fwd(x):
+    H, W = x.shape[-2:]; Hc, Wc = H // 16 * 16, W // 16 * 16
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        p = net(x)
-    l2, lpv = loss_fn(p.float(), y, v, h); loss = a.lambda_l2 * l2 + a.lambda_lpips * lpv
-    if a.lambda_gram > 0 and step > a.gram_warmup:
-        pm = p.float() * v + y * (1 - v)
-        loss = loss + a.lambda_gram * style_loss(vgg_norm(pm * 0.5 + 0.5), vgg_norm(y * 0.5 + 0.5), net_vgg)
-    if disc is not None:
-        # discriminator never sees pixels excluded from the loss (own car, moving objects) — blank them in fake and real
-        lossG = disc(p.float() * v, for_G=True).mean() * a.lambda_gan; loss = loss + lossG
-    opt.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step()
-    if disc is not None:
-        lossD = (disc(p.detach().float() * v, for_real=False).mean() + disc(y * v, for_real=True).mean()) * a.lambda_gan
-        opt_d.zero_grad(set_to_none=True); lossD.backward(); opt_d.step()
-    step += 1
-    if step % 500 == 0 and a.snap:
-        snapshot(step)
+        p = net(x[..., :Hc, :Wc])
+    if (Hc, Wc) != (H, W):
+        p = torch.nn.functional.pad(p, (0, W - Wc, 0, H - Hc), mode="replicate")
+    return p.float()
+
+@torch.no_grad()
+def infer_np(img):
+    net.unet.eval(); net.vae.eval()
+    o = fwd(evalkit.to_t(img)).clamp(-1, 1)
+    net.unet.train()
+    if a.train_decoder: net.vae.decoder.train()
+    return ((o[0].permute(1, 2, 0).cpu().numpy() + 1) * 127.5).round().astype(np.uint8)
+
+def eval_pairs(lst, target):
+    acc = {"cov_l2": [], "cov_lpips": [], "hole_l2": [], "hole_lpips": [], "idn_cov_l2": [], "idn_cov_lpips": []}
+    for n in lst:
+        x = rd(n, "_in"); y = rd(n, target); hole = rd(n, "_hole", True) > 127; v = rd(n, "_valid", True) > 127
+        cov = ~hole & v; y = gain_match(x, y, cov)
+        o = infer_np(evalkit.prefill(x, hole, a.prefill))
+        st = evalkit.region_stats(o, y, {"cov": cov, "hole": hole & v}); idn = evalkit.region_stats(x, y, {"cov": cov})
+        for k, (l2, lpv, _) in (("cov", st["cov"]), ("hole", st["hole"]), ("idn_cov", idn["cov"])):
+            acc[f"{k}_l2"].append(l2); acc[f"{k}_lpips"].append(lpv)
+    return {k: float(np.nanmean(vv)) for k, vv in acc.items()}
+
+carla = evalkit.Carla(a.carla_bench, a.carla_run) if a.carla_bench else None
+def snapshot(step):
+    tiles = []
+    srcs = [s for s in a.snap.split(",") if s] + [val[5] + "_in.png", val[min(150, len(val) - 1)] + "_in.png"]
+    for pth in srcs:
+        x = cv2.cvtColor(cv2.imread(pth), cv2.COLOR_BGR2RGB); hole = x.sum(-1) == 0
+        tiles.append(np.hstack([x, infer_np(evalkit.prefill(x, hole, a.prefill))]))
+    if carla:
+        for p in carla.files[10::60][:2]:
+            i, x, hole, gt = carla.frame(p); tiles.append(np.hstack([x, infer_np(evalkit.prefill(x, hole, a.prefill)), gt]))
+    ims = [Image.fromarray(t) for t in tiles]
+    for im in ims: im.thumbnail((2400, 600))
+    S = Image.new("RGB", (max(i.width for i in ims), sum(i.height for i in ims))); y0 = 0
+    for im in ims: S.paste(im, (0, y0)); y0 += im.height
+    S.save(f"{a.out}/snap_{step:05d}.jpg", quality=88)
+
+def full_eval(step):
+    t0 = time.time(); r = {"step": step}
+    r.update({f"val_{k}": v for k, v in eval_pairs(val, a.target).items()})
+    r.update({f"train_{k}": v for k, v in eval_pairs(tr_eval, a.target).items() if not k.startswith("idn")})
+    if a.target == "_gta": r.update({f"valraw_{k}": v for k, v in eval_pairs(val[:100], "_gt").items() if not k.startswith("idn")})
+    if carla:
+        m, _ = carla.score(infer_np, every=a.carla_every, prefill_mode=a.prefill); r.update({f"carla_{k}": v for k, v in m.items()})
+    snapshot(step); r["eval_s"] = round(time.time() - t0)
+    say("EVAL " + json.dumps({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()}))
+    json.dump(r, open(f"{a.out}/eval_{step:05d}.json", "w")); return r
+
+def save(step):
+    sd = {"state_dict_unet": net.unet.state_dict(), "state_dict_vae": net.vae.state_dict()}
+    torch.save(sd, f"{a.out}/ckpt_{step:05d}.pkl"); say(f"saved ckpt_{step:05d}.pkl")
+
+def loss_fn(p, y, w, v):
+    l2 = ((p - y) ** 2 * w).sum() / (w.sum() * 3 + 1e-6)
+    pm = p * v + y * (1 - v); lpv = lp(pm, y).mean()
+    return l2, lpv
+
+# ---------------------------------------------------------------- train
+hist = []
+if not a.smoke: hist.append(full_eval(0))
+best_hole, since_best, halvings, bad_carla = (hist[0]["val_hole_lpips"] if hist else 9), 0, 0, 0
+lr_scale = 1.0; t0 = time.time(); run = {"l2": [], "lpips": [], "gan": []}
+step = 0
+while step < a.steps and (time.time() - t0) < a.max_hours * 3600:
+    lr_now = a.lr * lr_scale * min(1.0, (step + 1) / a.warmup)
+    for g in opt.param_groups: g["lr"] = lr_now
+    opt.zero_grad(set_to_none=True)
+    for _ in range(a.accum):
+        x, y, w, v, hole = (z.cuda(non_blocking=True) for z in next(dl))
+        p = fwd(x)
+        l2, lpv = loss_fn(p, y, w, v); loss = a.lambda_l2 * l2 + a.lambda_lpips * lpv
+        if net_vgg is not None:
+            loss = loss + a.lambda_gram * style_loss(vgg_norm((p * v + y * (1 - v)) * 0.5 + 0.5), vgg_norm(y * 0.5 + 0.5), net_vgg)
+        gan_on = disc is not None and step >= a.gan_start
+        if gan_on:
+            lg = disc(p * v, for_G=True).mean() * a.lambda_gan; loss = loss + lg; run["gan"].append(lg.item())
+        (loss / a.accum).backward()
+        if gan_on:
+            ld = (disc(p.detach() * v, for_real=False).mean() + disc(y * v, for_real=True).mean()) * a.lambda_gan
+            opt_d.zero_grad(set_to_none=True); ld.backward(); opt_d.step()
+        run["l2"].append(l2.item()); run["lpips"].append(lpv.item())
+    torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); step += 1
+    if a.smoke and step >= a.smoke:
+        say(f"SMOKE {step} steps: {(time.time() - t0) / step:.2f} s/opt-step, peak GPU mem {torch.cuda.max_memory_allocated() / 1e9:.1f} GB"); sys.exit()
     if step % 50 == 0:
-        say(f"step {step} ({(time.time() - t0) / 60:.1f} min, {(time.time() - t0) / step:.2f} s/step): L2 {l2.item():.4f} LPIPS {lpv.item():.4f}")
-    if step % 500 == 0:
-        e = evaluate()
-        say(f"  val @ {step}: L2 {e[0]:.4f}  LPIPS {e[1]:.4f}  L2-in-holes {e[2]:.4f}")
-e = evaluate()
-say(f"final @ {step}: val L2 {e[0]:.4f}  LPIPS {e[1]:.4f}  L2-in-holes {e[2]:.4f}  (zero-shot: {e0[0]:.4f} / {e0[1]:.4f} / {e0[2]:.4f})")
-torch.save({"state_dict_unet": net.unet.state_dict(), "state_dict_vae": net.vae.state_dict()}, f"{a.out}/fixer_ft.pkl")
-say("saved")
+        el = time.time() - t0
+        say(f"step {step} ({el / 60:.1f} min, {el / step:.2f} s/step, lr {lr_now:.1e}): L2 {np.mean(run['l2']):.4f} "
+            f"LPIPS {np.mean(run['lpips']):.4f}" + (f" GAN {np.mean(run['gan']):.4f}" if run["gan"] else ""))
+        run = {"l2": [], "lpips": [], "gan": []}
+    if step % a.ckpt_every == 0: save(step)
+    if step % a.eval_every == 0:
+        r = full_eval(step); hist.append(r)
+        if not a.no_stop_rules:
+            if carla and r["carla_psnr_cov"] < r["carla_psnr_cov_identity"] - 1.0:
+                bad_carla += 1
+                if bad_carla >= 2: say("STOP RULE: CARLA covered PSNR >1 dB below identity twice — damaging camera pixels"); break
+            else: bad_carla = 0
+            if r["val_hole_lpips"] < best_hole * 0.99: best_hole, since_best = r["val_hole_lpips"], 0
+            else:
+                since_best += 1
+                if since_best >= 3:
+                    halvings += 1; lr_scale *= 0.5; since_best = 0; say(f"LR halved (no ≥1 % hole-LPIPS gain in 3 evals): scale {lr_scale}")
+                    if halvings > 2: say("STOP RULE: plateau after 2 LR halvings"); break
+if step % a.ckpt_every: save(step)
+if not hist or hist[-1]["step"] != step: hist.append(full_eval(step))
+best = min(hist, key=lambda r: r.get("carla_lpips_hole", r["val_hole_lpips"]))
+with open(f"{a.out}/summary.txt", "w") as f:
+    keys = [k for k in hist[0] if k not in ("step", "eval_s")]
+    f.write("step\t" + "\t".join(keys) + "\n")
+    for r in hist: f.write(f"{r['step']}\t" + "\t".join(f"{r.get(k, float('nan')):.4f}" for k in keys) + "\n")
+    f.write(f"\nbest (CARLA hole LPIPS, else val hole LPIPS): step {best['step']}\nDONE\n")
+say(f"DONE at step {step}; best step {best['step']}")
