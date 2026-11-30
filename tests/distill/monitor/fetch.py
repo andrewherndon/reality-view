@@ -9,9 +9,8 @@ import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 KEY = os.path.expanduser("~/.ssh/reality-view.pem")
-ARMS = {"A": {"host": "<trainer-ip>", "dir": "~/rv/armA", "desc": "real-photo targets (_gt), exposure-matched"},
-        "B": {"host": "<worker1-ip>", "dir": "~/rv/armB", "desc": "flow-aligned targets (_gta) + trust weighting"}}
-OTHER = {"W2 (L4)": "<worker2-ip>", "W3 (L4)": "<worker3-ip>"}
+ARMS = {"5": {"host": "<trainer-ip>", "dir": "~/rv/run5", "desc": "run 5: AV2 + CARLA chase pairs, temporal, no GAN, from arm A step 1,000"}}
+OTHER = {"W1 (L40S)": "<worker1-ip>", "W2 (L4)": "<worker2-ip>", "W3 (L4)": "<worker3-ip>"}
 OUT = Path(__file__).resolve().parents[2] / "t4/viewer/train"; OUT.mkdir(parents=True, exist_ok=True)
 STEP = re.compile(r"^step (\d+) \(([\d.]+) min, ([\d.]+) s/step, lr ([\d.e+-]+)\): L2 ([\d.]+) LPIPS ([\d.]+)(?: GAN ([\d.-]+))?")
 
@@ -27,7 +26,7 @@ def pull():
     for name, cfg in ARMS.items():
         h, d = cfg["host"], cfg["dir"]
         raw = ssh(h, f"cat {d}/log.txt 2>/dev/null; echo '@@GPU'; nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits; "
-                     f"echo '@@PROC'; pgrep -f 'train_fixer.py.*arm{name}' >/dev/null && echo running || echo stopped; "
+                     f"echo '@@PROC'; pgrep -f 'train_fixer.py' >/dev/null && echo running || echo stopped; "
                      f"echo '@@SNAP'; ls -t {d}/snap_*.jpg 2>/dev/null | head -1; echo '@@CKPT'; ls {d}/ckpt_*.pkl 2>/dev/null | wc -l; "
                      f"echo '@@DISK'; df -h / | tail -1 | awk '{{print $4}}'; echo '@@SUMMARY'; cat {d}/summary.txt 2>/dev/null")
         if not raw:
@@ -81,6 +80,11 @@ def summary(st):
         print(f"  arm {n} [{a['status']}{', DONE' if a['done'] else ''}] step {s['step'] if s else 0}/{a['total_steps']}  "
               f"{(s or {}).get('s_per_step', 0):.2f} s/step  ETA {eta}  GPU {a['gpu']['util'] if a['gpu'] else '?'}%  ckpts {a['ckpts']}")
         if e:
+            if "exam_ind_lpips_hole" in e:
+                print(f"      exam (Town10, held out) @ {e['step']}: hole LPIPS ind/temporal {e.get('exam_ind_lpips_hole'):.3f}/{e.get('exam_tem_lpips_hole'):.3f}  "
+                      f"close-vehicle PSNR {e.get('exam_ind_psnr_veh'):.2f} (render {e.get('exam_ind_psnr_veh_identity'):.2f})  "
+                      f"cam-px PSNR {e.get('exam_ind_psnr_cov'):.2f} (render {e.get('exam_ind_psnr_cov_identity'):.2f})  "
+                      f"flicker ind/temporal {e.get('exam_ind_flicker_hole', float('nan')):.1f}/{e.get('exam_tem_flicker_hole', float('nan')):.1f}")
             print(f"      last eval @ {e['step']}: CARLA hole LPIPS {e.get('carla_lpips_hole', float('nan')):.3f}  "
                   f"CARLA cov PSNR {e.get('carla_psnr_cov', float('nan')):.2f} (identity {e.get('carla_psnr_cov_identity', float('nan')):.2f})  "
                   f"val hole LPIPS {e.get('val_hole_lpips', float('nan')):.3f}")

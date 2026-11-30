@@ -30,13 +30,13 @@
 </head>
 <body>
 <header>
-  <h1>Training monitor · arm A vs arm B</h1>
+  <h1>Training monitor · run 5</h1>
   <span class="mute" id="upd">loading…</span>
   <span class="mute">auto-refreshes every 60 s · data pulled by <code>tests/distill/monitor/fetch.py</code></span>
 </header>
 <main id="main"></main>
 <script>
-const COL = { A: "var(--A)", B: "var(--B)" };
+const COL = { A: "var(--A)", B: "var(--B)", 5: "#3fbf7f" };
 const fmt = (v, d = 3) => (v === null || v === undefined || Number.isNaN(v)) ? "–" : (+v).toFixed(d);
 function chart(title, series, opts = {}) {
   // series: [{name, color, pts:[[x,y],...], dash}]
@@ -96,6 +96,9 @@ async function refresh() {
   const boxes = Object.entries(st.boxes || {}).map(([n, b]) => `<div><b>${n}</b> <span class="mute">${b.host}</span> — ${b.info}</div>`).join("");
   document.getElementById("main").innerHTML =
     Object.entries(A).map(([n, a]) => armCard(n, a)).join("") +
+    chart("Exam (CARLA Town10, held out) · hole LPIPS: frames independent (solid) vs temporal carry (dashed)", [...ser("exam_ind_lpips_hole"), ...ser("exam_tem_lpips_hole").map((x) => ({ ...x, name: x.name + " temporal", dash: true }))]) +
+    chart("Exam · close-vehicle PSNR (cars within 8 m; higher = cars kept, dashed = render alone)", [...ser("exam_ind_psnr_veh"), ...ser("exam_ind_psnr_veh_identity").map((x) => ({ ...x, name: "render alone", color: "#777", dash: true }))]) +
+    chart("Exam · flicker in holes: independent (solid) vs temporal (dashed)", [...ser("exam_ind_flicker_hole"), ...ser("exam_tem_flicker_hole").map((x) => ({ ...x, name: x.name + " temporal", dash: true }))]) +
     chart("CARLA ground truth · hole LPIPS (lower = better fills)", ser("carla_lpips_hole"), { note: "The real task: your fisheye rig, the chase view, scored against the true chase frame." }) +
     chart("CARLA ground truth · camera-pixel PSNR (higher = better; must stay ≥ identity)", [...ser("carla_psnr_cov"), ...idn], { note: "Stop rule: >1 dB below identity twice → the run aborts (it would be damaging real pixels)." }) +
     chart("CARLA · flicker in holes (lower = steadier)", ser("carla_flicker_hole", "evals"), { note: "GT-gated: previous output warped with true depth, only where the true scene is static." }) +
