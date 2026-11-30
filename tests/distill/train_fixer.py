@@ -45,6 +45,10 @@ ap.add_argument("--eval_every", type=int, default=1000); ap.add_argument("--ckpt
 ap.add_argument("--carla_bench", default=""); ap.add_argument("--carla_run", default=""); ap.add_argument("--carla_every", type=int, default=2)
 ap.add_argument("--snap", default="", help="comma list of extra input pngs shown in snapshots (e.g. the yard frame)")
 ap.add_argument("--no_stop_rules", action="store_true"); ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--extra", default="", help="extra training sources 'dir:weight,...' (AV2 v3 pairs, CARLA chase pairs); --pairs gets weight --pairs_w")
+ap.add_argument("--pairs_w", type=float, default=1.0); ap.add_argument("--p_temporal", type=float, default=0.0,
+                help="share of samples (that have a _prev) whose holes are pre-filled with the degraded warped previous true frame")
+ap.add_argument("--carla_exam", default=""); ap.add_argument("--carla_exam_rec", default="")
 ap.add_argument("--workers", type=int, default=6); ap.add_argument("--smoke", type=int, default=0, help="run N steps, report memory, exit")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed)
@@ -59,6 +63,13 @@ vl = set(a.val_logs.split(","))
 val_all = [n for n in names if os.path.basename(n)[:8] in vl]; train = [n for n in names if os.path.basename(n)[:8] not in vl]
 assert val_all, f"no validation pairs for --val_logs {a.val_logs}"
 rs = random.Random(1234); val = rs.sample(val_all, min(a.n_val, len(val_all))); tr_eval = rs.sample(train, min(a.n_train_eval, len(train)))
+sources = [(train, a.pairs_w)]
+for spec in [x for x in a.extra.split(",") if x]:
+    d, w_ = spec.rsplit(":", 1)
+    lst = sorted(p[:-10] for p in glob.glob(f"{d}/*_valid.png") if os.path.exists(p[:-10] + "_gt.png") and os.path.exists(p[:-10] + "_in.png"))
+    lst = [n for n in lst if os.path.basename(n)[:8] not in vl]
+    sources.append((lst, float(w_))); say(f"extra source {d}: {len(lst)} pairs, weight {w_}")
+src_w = np.array([w_ for _, w_ in sources]) / sum(w_ for _, w_ in sources)
 say(f"{len(train)} train pairs from {len({os.path.basename(n)[:8] for n in train})} drives; val {len(val)} of {len(val_all)} "
     f"(from {len({os.path.basename(n)[:8] for n in val})} drives / {len({os.path.basename(n)[:12] for n in val})} source frames)")
 
@@ -72,7 +83,8 @@ def gain_match(x, y, cov):
         y = np.clip(y.astype(np.float32) * g, 0, 255).astype(np.uint8)
     return y
 
-def load(n, target, crop=None, flip=False):
+def load(n, target, crop=None, flip=False, temporal=False):
+    if not os.path.exists(f"{n}{target}.png"): target = "_gt"
     x = rd(n, "_in"); y = rd(n, target); hole = rd(n, "_hole", True) > 127; v = rd(n, "_valid", True) > 127
     y = gain_match(x, y, ~hole & v)
     w = v.astype(np.float32) * np.where(hole, a.hole_weight, 1.0)
@@ -80,6 +92,9 @@ def load(n, target, crop=None, flip=False):
         tr = rd(n, "_trust", True) > 127
         w = np.where(~hole & ~tr, w * a.untrusted_w, w)
     x = evalkit.prefill(x, hole, a.prefill)
+    if temporal and os.path.exists(f"{n}_prev.png"):            # holes ← (imperfect) carried previous frame, as at inference
+        pv = evalkit.degrade_prev(rd(n, "_prev"), np.random.default_rng()); ok = (rd(n, "_prevok", True) > 127) & hole
+        x = x.copy(); x[ok] = pv[ok]
     if crop:
         H, W = x.shape[:2]; t, l = random.randint(0, H - crop), random.randint(0, W - crop)
         x, y, w, v, hole = (z[t:t + crop, l:l + crop] for z in (x, y, w, v, hole))
@@ -91,8 +106,9 @@ def load(n, target, crop=None, flip=False):
 class DS(torch.utils.data.Dataset):
     def __len__(self): return 10 ** 9
     def __getitem__(self, _):
-        n = random.choice(train); return load(n, a.target, None if a.full_frame else a.crop, random.random() < 0.5)
-def wi(k): random.seed(a.seed * 1000 + k + int(time.time()))
+        lst = sources[np.random.choice(len(sources), p=src_w)][0]; n = random.choice(lst)
+        return load(n, a.target, None if a.full_frame else a.crop, random.random() < 0.5, random.random() < a.p_temporal)
+def wi(k): random.seed(a.seed * 1000 + k + int(time.time())); np.random.seed((a.seed * 1000 + k + int(time.time())) % 2 ** 31)
 dl = iter(torch.utils.data.DataLoader(DS(), batch_size=1, num_workers=a.workers, worker_init_fn=wi, prefetch_factor=4))
 
 # ---------------------------------------------------------------- model
@@ -150,13 +166,18 @@ def eval_pairs(lst, target):
     return {k: float(np.nanmean(vv)) for k, vv in acc.items()}
 
 carla = evalkit.Carla(a.carla_bench, a.carla_run) if a.carla_bench else None
+exam = evalkit.CarlaExam(a.carla_exam, a.carla_exam_rec) if a.carla_exam else None
 def snapshot(step):
     tiles = []
     srcs = [s for s in a.snap.split(",") if s] + [val[5] + "_in.png", val[min(150, len(val) - 1)] + "_in.png"]
     for pth in srcs:
         x = cv2.cvtColor(cv2.imread(pth), cv2.COLOR_BGR2RGB); hole = x.sum(-1) == 0
         tiles.append(np.hstack([x, infer_np(evalkit.prefill(x, hole, a.prefill))]))
-    if carla:
+    if exam:
+        for nm in exam.names[15::40][:2]:
+            x = cv2.cvtColor(cv2.imread(nm + "_in.png"), cv2.COLOR_BGR2RGB); hole = cv2.imread(nm + "_hole.png", 0) > 127
+            tiles.append(np.hstack([x, infer_np(evalkit.prefill(x, hole, a.prefill)), cv2.cvtColor(cv2.imread(nm + "_gt.png"), cv2.COLOR_BGR2RGB)]))
+    elif carla:
         for p in carla.files[10::60][:2]:
             i, x, hole, gt = carla.frame(p); tiles.append(np.hstack([x, infer_np(evalkit.prefill(x, hole, a.prefill)), gt]))
     ims = [Image.fromarray(t) for t in tiles]
@@ -172,6 +193,8 @@ def full_eval(step):
     if a.target == "_gta": r.update({f"valraw_{k}": v for k, v in eval_pairs(val[:100], "_gt").items() if not k.startswith("idn")})
     if carla:
         m, _ = carla.score(infer_np, every=a.carla_every, prefill_mode=a.prefill); r.update({f"carla_{k}": v for k, v in m.items()})
+    if exam:
+        r.update({f"exam_{k}": v for k, v in exam.score(infer_np, prefill_mode=a.prefill).items()})
     snapshot(step); r["eval_s"] = round(time.time() - t0)
     say("EVAL " + json.dumps({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()}))
     json.dump(r, open(f"{a.out}/eval_{step:05d}.json", "w")); return r
@@ -221,7 +244,8 @@ while step < a.steps and (time.time() - t0) < a.max_hours * 3600:
     if step % a.eval_every == 0:
         r = full_eval(step); hist.append(r)
         if not a.no_stop_rules:
-            if carla and r["carla_psnr_cov"] < r["carla_psnr_cov_identity"] - 1.0:
+            cp_, ci_ = (r.get("exam_ind_psnr_cov"), r.get("exam_ind_psnr_cov_identity")) if exam else (r.get("carla_psnr_cov"), r.get("carla_psnr_cov_identity"))
+            if cp_ is not None and cp_ < ci_ - 1.0:
                 bad_carla += 1
                 if bad_carla >= 2: say("STOP RULE: CARLA covered PSNR >1 dB below identity twice — damaging camera pixels"); break
             else: bad_carla = 0
@@ -233,10 +257,10 @@ while step < a.steps and (time.time() - t0) < a.max_hours * 3600:
                     if halvings > 2: say("STOP RULE: plateau after 2 LR halvings"); break
 if step % a.ckpt_every: save(step)
 if not hist or hist[-1]["step"] != step: hist.append(full_eval(step))
-best = min(hist, key=lambda r: r.get("carla_lpips_hole", r["val_hole_lpips"]))
+best = min(hist, key=lambda r: r.get("exam_tem_lpips_hole", r.get("carla_lpips_hole", r["val_hole_lpips"])))
 with open(f"{a.out}/summary.txt", "w") as f:
     keys = [k for k in hist[0] if k not in ("step", "eval_s")]
     f.write("step\t" + "\t".join(keys) + "\n")
     for r in hist: f.write(f"{r['step']}\t" + "\t".join(f"{r.get(k, float('nan')):.4f}" for k in keys) + "\n")
-    f.write(f"\nbest (CARLA hole LPIPS, else val hole LPIPS): step {best['step']}\nDONE\n")
+    f.write(f"\nbest (exam temporal hole LPIPS, else CARLA/val hole LPIPS): step {best['step']}\nDONE\n")
 say(f"DONE at step {step}; best step {best['step']}")

@@ -104,3 +104,70 @@ class Carla:
             rows.append(row); prev = (i, o, gt)
         keys = [k for k in rows[0] if k != "frame"] + ["flicker_hole", "flicker_cov", "temporal_fidelity"]
         return {k: float(np.nanmean([r.get(k, np.nan) for r in rows])) for k in dict.fromkeys(keys)}, rows
+
+# ---------------------------------------------------------------- CARLA exam (carla_pairs.py output; run 5+)
+def degrade_prev(img, rng):
+    """simulate an imperfect previous model output: blur, noise, small shift, colour gain"""
+    x = img.astype(np.float32)
+    s = rng.uniform(0, 1.5)
+    if s > 0.2: x = cv2.GaussianBlur(x, (0, 0), s)
+    dx, dy = rng.uniform(-2, 2, 2); x = cv2.warpAffine(x, np.float32([[1, 0, dx], [0, 1, dy]]), (x.shape[1], x.shape[0]), borderMode=cv2.BORDER_REPLICATE)
+    x = x * rng.uniform(0.96, 1.04, 3) + rng.normal(0, rng.uniform(0, 4), x.shape)
+    return np.clip(x, 0, 255).astype(np.uint8)
+
+class CarlaExam:
+    """exam pairs dir (+ the recording dir for poses/true depth). Scores fills, camera-pixel fidelity, close vehicles,
+    and flicker in two inference modes: frames independent, and temporal (previous OUTPUT warped with the render's own
+    depth + ego poses into this frame's holes — what the live system can do)."""
+    def __init__(self, pairs_dir, rec_dir):
+        self.names = sorted(p[:-7] for p in glob.glob(f"{pairs_dir}/*_in.png"))
+        self.rec = rec_dir; self.poses = json.load(open(f"{rec_dir}/poses.json")); cal = json.load(open(f"{rec_dir}/calib.json"))
+        W, H = cal["chase"]["W"], cal["chase"]["H"]; self.W, self.H = W, H
+        self.fl = H / 2 / math.tan(math.radians(cal["chase"]["fov_v"] / 2))
+        eye, tgt = np.array(cal["chase"]["eye"]), np.array(cal["chase"]["target"])
+        f = tgt - eye; f /= np.linalg.norm(f); r = np.cross(f, [0, 0, 1.0]); r /= np.linalg.norm(r); u = np.cross(r, f)
+        self.E = np.eye(4); self.E[:3, :3] = np.stack([r, -u, f], 1); self.E[:3, 3] = eye
+        jj, ii = np.mgrid[0:H, 0:W].astype(np.float32) + 0.5
+        self.ray = np.stack([(ii - W / 2) / self.fl, (jj - H / 2) / self.fl, np.ones_like(ii)], -1)
+    def wfc(self, i): p = self.poses[i]; return ue_matrix(p["loc"], p["rot"]) @ self.E
+    def warp(self, img, z, i_prev, i):
+        P = self.ray * z[..., None]; M = np.linalg.inv(self.wfc(i_prev)) @ self.wfc(i)
+        Q = P.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        u = Q[:, 0] / np.maximum(Q[:, 2], 1e-6) * self.fl + self.W / 2 - 0.5; v = Q[:, 1] / np.maximum(Q[:, 2], 1e-6) * self.fl + self.H / 2 - 0.5
+        ok = ((Q[:, 2] > 0.3) & (u >= 0) & (u < self.W - 1) & (v >= 0) & (v < self.H - 1)).reshape(self.H, self.W)
+        return cv2.remap(img, u.reshape(self.H, self.W).astype(np.float32), v.reshape(self.H, self.W).astype(np.float32), cv2.INTER_LINEAR), ok
+    @staticmethod
+    def fill_depth(z, hole):
+        from scipy import ndimage
+        known = ~hole & (z > 0)
+        if not known.any(): return np.full(z.shape, 50.0, np.float32)
+        idx = ndimage.distance_transform_edt(~known, return_distances=False, return_indices=True); return z[tuple(idx)].astype(np.float32)
+    def score(self, model_fn, prefill_mode="blur", modes=("independent", "temporal")):
+        out = {}
+        for mode in modes:
+            rows, prev = [], None
+            for n in self.names:
+                i = int(n.rsplit("_", 1)[1]); a = cv2.cvtColor(cv2.imread(n + "_in.png"), cv2.COLOR_BGR2RGB)
+                hole = cv2.imread(n + "_hole.png", 0) > 127; gt = cv2.cvtColor(cv2.imread(n + "_gt.png"), cv2.COLOR_BGR2RGB)
+                valid = cv2.imread(n + "_valid.png", 0) > 127; veh = cv2.imread(n + "_veh.png", 0) > 127
+                rz = np.load(n + "_rdepth.npy").astype(np.float32)
+                x = prefill(a, hole, prefill_mode)
+                if mode == "temporal" and prev is not None and i - prev[0] <= 4:
+                    w, ok = self.warp(prev[1], prev[2], prev[0], i); m = hole & ok & valid; x[m] = w[m]
+                o = model_fn(x)
+                st = region_stats(o, gt, {"cov": ~hole & valid, "hole": hole & valid, "veh": veh})
+                row = {"psnr_cov": st["cov"][2], "lpips_cov": st["cov"][1], "psnr_hole": st["hole"][2], "lpips_hole": st["hole"][1],
+                       "psnr_veh": st["veh"][2], "lpips_veh": st["veh"][1]}
+                if mode == "independent":
+                    idn = region_stats(a, gt, {"cov": ~hole & valid, "veh": veh}); row["psnr_cov_identity"] = idn["cov"][2]; row["psnr_veh_identity"] = idn["veh"][2]
+                if prev is not None and i - prev[0] <= 4:                      # GT-gated flicker (true depth)
+                    gz = np.load(f"{self.rec}/chase/{i:04d}_depth.npy").astype(np.float32)
+                    wo, ok = self.warp(prev[1], gz, prev[0], i); wg, _ = self.warp(prev[3], gz, prev[0], i)
+                    static = ok & valid & (gz < 900) & (np.abs(gt.astype(np.float32) - wg).mean(-1) < 10)
+                    do = np.abs(o.astype(np.float32) - wo).mean(-1)
+                    row["flicker_hole"] = float(do[static & hole].mean()) if (static & hole).sum() > 100 else float("nan")
+                    row["flicker_cov"] = float(do[static & ~hole].mean()) if (static & ~hole).sum() > 100 else float("nan")
+                rows.append(row); prev = (i, o, self.fill_depth(rz, hole), gt)
+            keys = dict.fromkeys(k for r in rows for k in r)
+            out.update({f"{mode[:3]}_{k}": float(np.nanmean([r.get(k, np.nan) for r in rows])) for k in keys})
+        return out

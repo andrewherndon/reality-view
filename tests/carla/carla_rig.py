@@ -14,6 +14,7 @@ import carla
 
 out = sys.argv[1]; NF = int(sys.argv[2]) if len(sys.argv) > 2 else 200
 TOWN = sys.argv[3] if len(sys.argv) > 3 else "Town10HD_Opt"; SEED = int(sys.argv[4]) if len(sys.argv) > 4 else 0
+WEATHER = sys.argv[5] if len(sys.argv) > 5 else "ClearNoon"; N_NPC = int(os.environ.get("N_NPC", "80"))
 os.makedirs(out, exist_ok=True)
 FACE = 768                                    # cube face resolution
 ROLL_SIGN = float(os.environ.get("ROLL_SIGN", "-1"))   # UE roll is left-handed: flip
@@ -30,6 +31,7 @@ FACES = {"f": (0, 0), "r": (90, 0), "b": (180, 0), "l": (-90, 0), "u": (0, 90), 
 
 client = carla.Client("localhost", 2000); client.set_timeout(120.0)
 world = client.load_world(TOWN)
+world.set_weather(getattr(carla.WeatherParameters, WEATHER))
 settings = world.get_settings(); settings.synchronous_mode = True; settings.fixed_delta_seconds = 0.1
 world.apply_settings(settings)
 tm = client.get_trafficmanager(8000); tm.set_synchronous_mode(True); tm.set_random_device_seed(SEED)
@@ -38,7 +40,7 @@ spawns = world.get_map().get_spawn_points(); rng.shuffle(spawns)
 ego = world.spawn_actor(bl.find("vehicle.ford.mustang"), spawns[0])
 ego.set_autopilot(True, tm.get_port())
 npcs = []
-for sp in spawns[1:50]:
+for sp in spawns[1:1 + N_NPC]:
     bp = rng.choice(bl.filter("vehicle.*"))
     a = world.try_spawn_actor(bp, sp)
     if a: a.set_autopilot(True, tm.get_port()); npcs.append(a)
@@ -88,7 +90,7 @@ def to_ypr(M):                                 # inverse of rot() for roll = 0 m
     fwd = M[:, 0]; yaw = math.degrees(math.atan2(fwd[1], fwd[0])); pitch = math.degrees(math.asin(np.clip(fwd[2], -1, 1)))
     R0 = rot(yaw, pitch); up = M[:, 2]; roll = math.degrees(math.atan2(-np.dot(up, R0[:, 1]), np.dot(up, R0[:, 2])))
     return yaw, pitch, roll
-actors = []
+actors = []; dqueues = {}
 for name, fk, x, y, z, yaw, pitch, dy, dp, q in sensors:
     Rr = rot(yaw, pitch)                                                    # rig camera in vehicle (UE axes)
     Rf = rot(dy, dp)                                                        # face in rig-camera frame
@@ -97,11 +99,16 @@ for name, fk, x, y, z, yaw, pitch, dy, dp, q in sensors:
     bp.set_attribute("fov", "90"); photo(bp)
     s = world.spawn_actor(bp, carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=fy_, pitch=fp_, roll=ROLL_SIGN * fr_)), attach_to=ego)
     s.listen(q.put); actors.append(s)
+    dbp = bl.find("sensor.camera.depth"); dbp.set_attribute("image_size_x", str(FACE)); dbp.set_attribute("image_size_y", str(FACE)); dbp.set_attribute("fov", "90")
+    dq = queue.Queue(); dqueues[(name, fk)] = dq
+    ds = world.spawn_actor(dbp, carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(yaw=fy_, pitch=fp_, roll=ROLL_SIGN * fr_)), attach_to=ego)
+    ds.listen(dq.put); actors.append(ds)
 # chase camera (GT) + its depth
 ch_pitch = -math.degrees(math.atan2(4.5 - 0.4, 9.1 + 0.5))
 qc, qd = queue.Queue(), queue.Queue()
 actors.append(cam("sensor.camera.rgb", CW, CH, CFOV_H, -9.1, 0, 4.5, 0, ch_pitch, qc))
 actors.append(cam("sensor.camera.depth", CW, CH, CFOV_H, -9.1, 0, 4.5, 0, ch_pitch, qd))
+qs = queue.Queue(); actors.append(cam("sensor.camera.semantic_segmentation", CW, CH, CFOV_H, -9.1, 0, 4.5, 0, ch_pitch, qs))
 
 # fisheye stitch lookup: for each fisheye pixel, direction in the rig camera frame (UE: x fwd, y right, z up)
 u, v = np.meshgrid(np.arange(FW) + 0.5 - FW / 2, np.arange(FH) + 0.5 - FH / 2)
@@ -116,17 +123,17 @@ for fk, (dy, dp) in FACES.items():
     mx = (FACE / 2 + fx * dl[..., 1] / np.maximum(dl[..., 0], 1e-6) - 0.5).astype(np.float32)
     my = (FACE / 2 - fx * dl[..., 2] / np.maximum(dl[..., 0], 1e-6) - 0.5).astype(np.float32)
     m &= (mx >= -0.5) & (mx < FACE - 0.5) & (my >= -0.5) & (my < FACE - 0.5)
-    maps.append((fk, mx, my, m))
+    maps.append((fk, mx, my, m, np.maximum(dl[..., 0], 1e-6).astype(np.float32)))
 
 calib = {"fisheye": {"model": "equidistant", "W": FW, "H": FH, "f": f_fish, "cx": FW / 2, "cy": FH / 2, "fov_deg": FISH_FOV},
          "rig_ourframe": RIG, "chase": {"W": CW, "H": CH, "fov_v": CFOV_V, "eye": [-9.1, 0, 4.5], "target": [0.5, 0, 0.4]},
-         "town": TOWN, "seed": SEED, "hz": 10}
+         "town": TOWN, "seed": SEED, "hz": 10, "weather": WEATHER, "n_npc": N_NPC}
 json.dump(calib, open(f"{out}/calib.json", "w"), indent=1)
 for name in RIG: os.makedirs(f"{out}/{name}", exist_ok=True)
 os.makedirs(f"{out}/chase", exist_ok=True)
 poses = []
 for _ in range(30): world.tick()                                                          # let traffic start moving
-for q in list(queues.values()) + [qc, qd]:
+for q in list(queues.values()) + list(dqueues.values()) + [qc, qd, qs]:
     while not q.empty(): q.get()
 t0 = time.time()
 for i in range(NF):
@@ -139,16 +146,23 @@ for i in range(NF):
                                             "rot": [tr.rotation.yaw, tr.rotation.pitch, tr.rotation.roll],
                                             "speed": ego.get_velocity().length()})
     for name in RIG:
-        img = np.zeros((FH, FW, 3), np.uint8)
-        for fk, mx, my, m in maps:
+        img = np.zeros((FH, FW, 3), np.uint8); rngm = np.zeros((FH, FW), np.float32)
+        for fk, mx, my, m, cosf in maps:
             im = get(queues[(name, fk)]); a = np.frombuffer(im.raw_data, np.uint8).reshape(FACE, FACE, 4)[..., :3]
             s = cv2.remap(np.ascontiguousarray(a), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             img[m] = s[m]
+            dd = np.frombuffer(get(dqueues[(name, fk)]).raw_data, np.uint8).reshape(FACE, FACE, 4).astype(np.float32)
+            zf = (dd[..., 2] + dd[..., 1] * 256 + dd[..., 0] * 65536) / (256 ** 3 - 1) * 1000.0      # planar depth of the face
+            zr = cv2.remap(zf, mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
+            rngm[m] = (zr / cosf)[m]                                                               # → range along the fisheye ray
         cv2.imwrite(f"{out}/{name}/{i:04d}.jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 93])
+        cv2.imwrite(f"{out}/{name}/{i:04d}_range.png", np.clip(rngm * 100, 0, 65535).astype(np.uint16))   # cm, GT
     c = get(qc); cv2.imwrite(f"{out}/chase/{i:04d}.jpg", np.frombuffer(c.raw_data, np.uint8).reshape(CH, CW, 4)[..., :3], [cv2.IMWRITE_JPEG_QUALITY, 93])
     dd = np.frombuffer(get(qd).raw_data, np.uint8).reshape(CH, CW, 4).astype(np.float32)
     depth = (dd[..., 2] + dd[..., 1] * 256 + dd[..., 0] * 65536) / (256 ** 3 - 1) * 1000.0
     np.save(f"{out}/chase/{i:04d}_depth.npy", depth.astype(np.float16))
+    sg = np.frombuffer(get(qs).raw_data, np.uint8).reshape(CH, CW, 4)[..., 2]
+    cv2.imwrite(f"{out}/chase/{i:04d}_seg.png", sg)                                                # CARLA semantic tags (raw)
     if i % 20 == 0: print(f"frame {i}/{NF} ({(time.time() - t0) / (i + 1):.2f} s/frame), speed {poses[-1]['speed']:.1f} m/s", flush=True)
 json.dump(poses, open(f"{out}/poses.json", "w"))
 for s_ in actors:                              # stop sensor streams first (live callbacks abort the client at exit)
