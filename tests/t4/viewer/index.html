@@ -579,10 +579,13 @@ async function openClip(id) {
   await Promise.all(VID.man.streams.map(async (st) => {
     VID.frames[st.dir] = new Array(VID.man.n);
     const ext = VID.man.ext || "jpg";
-    for (let i = 0; i < VID.man.n; i += 1) {
-      const im = new Image(); im.src = `video/${id}/${st.dir}/${String(i).padStart(4, "0")}.${ext}`;
-      try { await im.decode(); } catch (e) {}
-      VID.frames[st.dir][i] = im; done += 1; if (done % 20 === 0) info.textContent = `loading ${done}/${total} frames…`;
+    for (let i0 = 0; i0 < VID.man.n; i0 += 16) {                 // 16 frames in parallel per stream
+      await Promise.all(Array.from({ length: Math.min(16, VID.man.n - i0) }, async (_, k) => {
+        const i = i0 + k, im = new Image(); im.src = `video/${id}/${st.dir}/${String(i).padStart(4, "0")}.${ext}`;
+        try { await im.decode(); } catch (e) {}
+        VID.frames[st.dir][i] = im; done += 1;
+      }));
+      info.textContent = `loading ${done}/${total} frames…`;
     }
   }));
   VID.cv.forEach((c, k) => { const im = VID.frames[VID.man.streams[k].dir][0]; c.width = im.naturalWidth || 960; c.height = im.naturalHeight || 540; });
