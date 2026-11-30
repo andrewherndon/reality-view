@@ -20,5 +20,5 @@ for sd in seqs:
     od = f"{root}/{name}"; os.makedirs(od, exist_ok=True); t = time.time(); fs = sorted(glob.glob(f"{sd}/*_in.png"))
     for f in fs:
         x = cv2.cvtColor(cv2.imread(f), cv2.COLOR_BGR2RGB); hole = cv2.imread(f.replace("_in.png", "_hole.png"), 0) > 127
-        cv2.imwrite(f"{od}/{os.path.basename(f)[:4]}.png", cv2.cvtColor(run(evalkit.prefill(x, hole, "blur")), cv2.COLOR_RGB2BGR))
+        cv2.imwrite(f"{od}/{os.path.basename(f)[:-7].rsplit('_', 1)[-1]}.png", cv2.cvtColor(run(evalkit.prefill(x, hole, "blur")), cv2.COLOR_RGB2BGR))
     print(f"{name}: {len(fs)} frames, {(time.time() - t) / max(len(fs), 1) * 1000:.0f} ms/frame incl. I/O", flush=True)
