@@ -86,6 +86,32 @@ def fog(c):
     base = cv2.GaussianBlur(img, (0, 0), 1.2) * 0.25 + img * 0.75
     return to_u8(base * (1 - a) + fogc * a)
 
+@style("dark_fog", "geometry (A render)", "Darkening fog: what no camera saw sinks into slow, drifting charcoal smoke; real "
+       "pixels dim and cool as uncertainty and distance grow, so the world fades out into night rather than into white mist.")
+def dark_fog(c):
+    img, hole, u, d, t = c["render"].astype(np.float32), c["hole"], c["u"], c["depth"], c["t"]
+    H, W = hole.shape; n = value_noise(H, W, 160, t * 0.12, 5); n2 = value_noise(H, W, 60, t * 0.3, 8)
+    smoke = np.array([16, 18, 24], np.float32) * (0.6 + 0.9 * n[..., None]) + np.array([10, 12, 18], np.float32) * n2[..., None]
+    dist = np.clip((d - 6) / 40, 0, 1)
+    a = np.clip(np.maximum(u * (0.8 + 0.4 * n), dist * 0.75), 0, 1)
+    a = cv2.GaussianBlur(a, (0, 0), 7)[..., None]
+    cool = img * np.array([0.92, 0.97, 1.05], np.float32)                     # cool the seen pixels slightly
+    vign = 1 - 0.35 * cv2.GaussianBlur(np.clip(u, 0, 1), (0, 0), 25)[..., None]
+    return to_u8(cool * vign * (1 - a) + smoke * a)
+
+@style("abyss", "geometry (A render)", "Abyss: gaps become a deep void; the edges of what the cameras saw catch a faint cold glow, as if "
+       "the scene were lit by the car itself. Minimal, moody, and completely honest about what's missing.")
+def abyss(c):
+    img, hole, u, d = c["render"].astype(np.float32), c["hole"], c["u"], c["depth"]
+    H, W = hole.shape
+    dist = np.clip((d - 4) / 30, 0, 1)
+    light = np.clip(1 - np.maximum(u * 1.1, dist * 0.8), 0, 1)                 # "headlight" falloff
+    light = cv2.GaussianBlur(light, (0, 0), 5)[..., None]
+    rim = cv2.GaussianBlur(cv2.dilate(hole.astype(np.uint8), np.ones((5, 5))).astype(np.float32) - hole, (0, 0), 3)
+    out = img * light ** 1.4 + np.array([40, 90, 140], np.float32) * rim[..., None] * 0.9
+    out[hole] *= 0.05
+    return to_u8(out)
+
 @style("hologram", "geometry (A render)", "Holographic scan: known surfaces become a cyan wire-glow projection; unknown space is an empty "
        "blueprint grid with a sweeping scan line. Honest by design: you see exactly what the cameras measured.")
 def holo(c):
@@ -226,6 +252,8 @@ def nightvis(c):
     return to_u8(np.stack([v * 0.25, v * 1.0, v * 0.35], -1))
 
 # ------------------------------------------------------------------ run
+ONLY = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv else None
+if ONLY: STY = {k: v for k, v in STY.items() if k in ONLY}
 state = {k: {} for k in STY}; n = len(R)
 os.makedirs(f"{OUT}/{clip}", exist_ok=True)
 H0, W0 = load(R[0]).shape[:2]; DEP = pseudo_depth(H0, W0)
@@ -244,7 +272,11 @@ for i, rp in enumerate(R):
         d = f"{OUT}/{clip}/{nm}"; os.makedirs(d, exist_ok=True)
         cv2.imwrite(f"{d}/{i:04d}.jpg", cv2.cvtColor(cv2.resize(src, (W_OUT, round(W_OUT * H0 / W0)), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
     if i % 20 == 0: print(clip, i, "/", n, flush=True)
-json.dump({"clip": clip, "n": n, "styles": [{"id": k, "stage": v["stage"], "desc": v["desc"]} for k, v in STY.items()
-            if os.path.isdir(f"{OUT}/{clip}/{k}")], "refs": [r for r in ("_render", "_model", "_gt") if os.path.isdir(f"{OUT}/{clip}/{r}")]},
-          open(f"{OUT}/{clip}/styles.json", "w"), indent=1)
+prev = json.load(open(f"{OUT}/{clip}/styles.json")) if os.path.exists(f"{OUT}/{clip}/styles.json") else {"styles": []}
+merged = {s_["id"]: s_ for s_ in prev["styles"]}
+for k, v in STY.items():
+    if os.path.isdir(f"{OUT}/{clip}/{k}"): merged[k] = {"id": k, "stage": v["stage"], "desc": v["desc"]}
+order = ["dark_fog", "abyss", "fog_of_war", "hologram", "pixel_drip", "datamosh", "voxel_world", "lidar_points", "night_vision", "ink_honest", "dream_watercolor"]
+json.dump({"clip": clip, "n": n, "styles": sorted(merged.values(), key=lambda x: order.index(x["id"]) if x["id"] in order else 99),
+           "refs": [r for r in ("_render", "_model", "_gt") if os.path.isdir(f"{OUT}/{clip}/{r}")]}, open(f"{OUT}/{clip}/styles.json", "w"), indent=1)
 print("done", clip)
