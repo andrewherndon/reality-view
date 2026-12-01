@@ -49,6 +49,7 @@ ap.add_argument("--extra", default="", help="extra training sources 'dir:weight,
 ap.add_argument("--pairs_w", type=float, default=1.0); ap.add_argument("--p_temporal", type=float, default=0.0,
                 help="share of samples (that have a _prev) whose holes are pre-filled with the degraded warped previous true frame")
 ap.add_argument("--carla_exam", default=""); ap.add_argument("--carla_exam_rec", default="")
+ap.add_argument("--freeze_decoder_after", type=int, default=0)
 ap.add_argument("--workers", type=int, default=6); ap.add_argument("--smoke", type=int, default=0, help="run N steps, report memory, exit")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed)
@@ -155,7 +156,7 @@ def infer_np(img):
     return ((o[0].permute(1, 2, 0).cpu().numpy() + 1) * 127.5).round().astype(np.uint8)
 
 def eval_pairs(lst, target):
-    acc = {"cov_l2": [], "cov_lpips": [], "hole_l2": [], "hole_lpips": [], "idn_cov_l2": [], "idn_cov_lpips": []}
+    acc = {"cov_l2": [], "cov_lpips": [], "hole_l2": [], "hole_lpips": [], "idn_cov_l2": [], "idn_cov_lpips": [], "grid": []}
     for n in lst:
         x = rd(n, "_in"); y = rd(n, target); hole = rd(n, "_hole", True) > 127; v = rd(n, "_valid", True) > 127
         cov = ~hole & v; y = gain_match(x, y, cov)
@@ -163,6 +164,7 @@ def eval_pairs(lst, target):
         st = evalkit.region_stats(o, y, {"cov": cov, "hole": hole & v}); idn = evalkit.region_stats(x, y, {"cov": cov})
         for k, (l2, lpv, _) in (("cov", st["cov"]), ("hole", st["hole"]), ("idn_cov", idn["cov"])):
             acc[f"{k}_l2"].append(l2); acc[f"{k}_lpips"].append(lpv)
+        acc["grid"].append(evalkit.grid_score(o))
     return {k: float(np.nanmean(vv)) for k, vv in acc.items()}
 
 carla = evalkit.Carla(a.carla_bench, a.carla_run) if a.carla_bench else None

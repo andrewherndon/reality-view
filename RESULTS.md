@@ -15,6 +15,23 @@
 | E1 Hole inpainting (explore) | 🟡 In progress | Panorama-on-bowl fill: wrong by construction. Chase-view inpaint lifted to 3D with anchored depth: works from the chase view and moderate orbits (generated roof sits on the house); needs more viewpoints and a better model. |
 | T7 Refiner speed | ✅ Done | L40S: Difix 75 ms @512×288, 235 ms @1024×576 (fp16). L4: 147 ms @512×288 (E2). T4 (Wavelength-class): 324 ms → not live. Cloud live path needs L40S-class or a distilled model. |
 
+## Grid artifact diagnosis + aesthetics track (2026-11-30)
+
+**Grid:** FFT of the outputs (high-pass, peak / neighbourhood): renders and zero-shot Fixer ≈ 1.0 at every period; every
+fine-tune shows a strong **16-px fundamental with 8- and 4-px harmonics** (arm A step 1,000: 5.1 / 4.8 / 5.9; step 5,000
+3.3 / 3.0 / 4.6; run 5 4.5 / 4.2 / 5.3). 16 px = DiT patch (2×2 latents) × VAE stride 8 → it is the transformer's patch
+grid, created by our fine-tuning, not the decoder. Prime suspect: the LPIPS weight (1–5× in all runs vs Fixer's 0.3).
+Plan: 4 × 55-min ablations from the original Fixer (LPIPS 0.3 / 1.0 / 0 with decoder frozen; 0.3 + decoder trained),
+scored with `evalkit.grid_score` + exam fill quality, before any further long run. (Blocked at the moment: SSH to the
+boxes refused after the Mac's IP changed — security group needs updating.)
+
+**Embrace the gaps** (`tests/styles/styles.py`, viewer `styles.html`, `tests/styles/figures/carla_exam_all_styles.jpg`):
+nine looks that turn holes / smears / uncertainty into a deliberate aesthetic, on 3 AV2 streets + the CARLA exam.
+An uncertainty map (holes + streaky stretched texture near holes, from the structure tensor) drives most of them.
+Geometry-stage: fog of war, hologram scan, pixel drip/melt, datamosh (temporal), voxel world, point cloud, night vision.
+Model-stage ("honest"): ink (seen = colour, invented = pencil sketch), dream watercolour (invented = soft washes).
+All are cheap 2D post-processes (ms–tens of ms per frame on a GPU) — no training, live-capable.
+
 ## Research round 2: GEN3C, Fixer, DA3 Gaussians (2026-11-28)
 
 Shortlist from a literature/model search (sources in the session notes): GEN3C (NVIDIA, 3D cache → camera-controlled

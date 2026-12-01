@@ -171,3 +171,14 @@ class CarlaExam:
             keys = dict.fromkeys(k for r in rows for k in r)
             out.update({f"{mode[:3]}_{k}": float(np.nanmean([r.get(k, np.nan) for r in rows])) for k in keys})
         return out
+
+def grid_score(img):
+    """periodic 16-px artifact (DiT patch × VAE stride): FFT peak / neighbourhood at periods 16 and 8 px on a high-pass of
+    the grey image, averaged over rows and columns. ~1.0 = none (input renders, zero-shot Fixer); fine-tunes reached 3–6."""
+    g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32); H, W = g.shape; H16, W16 = H // 16 * 16, W // 16 * 16; g = g[:H16, :W16]
+    hp = g - cv2.GaussianBlur(g, (0, 0), 3)
+    out = []
+    for A, N in ((np.abs(np.fft.rfft(hp, axis=1)).mean(0), W16), (np.abs(np.fft.rfft(hp, axis=0)).mean(1), H16)):
+        for per in (16, 8):
+            k = N // per; out.append(A[k] / max(np.median(A[max(k - 10, 1):k + 10]), 1e-6))
+    return float(np.mean(out))

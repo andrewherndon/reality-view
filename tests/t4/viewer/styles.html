@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reality View — embrace the gaps (styles)</title>
+<style>
+  :root { --bg:#0d0f12; --card:#151920; --line:#2a2f37; --text:#e9ecf1; --mute:#9aa3af; --accent:#ef5a24; }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,system-ui,sans-serif; height:100%; }
+  .wrap { display:grid; grid-template-columns:320px 1fr; height:100vh; }
+  aside { border-right:1px solid var(--line); padding:14px; overflow:auto; }
+  main { padding:12px; overflow:auto; }
+  h1 { font-size:16px; margin:0 0 4px; } .mute { color:var(--mute); font-size:12px; }
+  .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--mute); margin:12px 0 6px; }
+  button { background:#222832; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font:inherit; cursor:pointer; }
+  button[data-on="true"] { background:var(--accent); border-color:var(--accent); }
+  .row { display:flex; gap:6px; flex-wrap:wrap; }
+  .sty { display:block; width:100%; text-align:left; margin:0 0 6px; padding:8px 10px; }
+  .sty b { display:block; } .sty span { font-size:11px; color:var(--mute); }
+  .sty[data-on="true"] span { color:#fff; }
+  .pane { position:relative; } .pane canvas { width:100%; display:block; border-radius:8px; background:#000; }
+  .tag { position:absolute; top:8px; left:8px; background:rgba(13,15,18,.85); border:1px solid var(--line); border-radius:8px; padding:3px 8px; font-size:12px; }
+  .focus { display:grid; grid-template-columns:3fr 1fr; gap:10px; align-items:start; }
+  .refs { display:grid; gap:10px; }
+  .wall { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .desc { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px; }
+  input[type=range] { width:100%; }
+  kbd { background:#222832; border:1px solid var(--line); border-radius:4px; padding:0 4px; font-size:11px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<aside>
+  <h1>Embrace the gaps</h1>
+  <div class="mute">Counter-track to the realism work: instead of hiding holes, smears and uncertainty, each style turns them into a deliberate look. <a href="index.html" style="color:var(--mute)">← main viewer</a></div>
+  <div class="lbl">Clip</div><div class="row" id="clips"></div>
+  <div class="lbl">View</div>
+  <div class="row"><button id="mFocus" data-on="true">Focus</button><button id="mWall">Wall (all styles)</button></div>
+  <div class="lbl">Playback</div>
+  <div class="row"><button id="play">▶ play</button><label class="mute" style="display:flex;gap:6px;align-items:center">fps <input type="range" id="fps" min="1" max="20" value="8" style="width:90px"></label></div>
+  <input type="range" id="frame" min="0" max="0" value="0"><div class="mute" id="info"></div>
+  <div class="lbl">Style</div><div id="styles"></div>
+  <div class="mute">Keys: <kbd>space</kbd> play · <kbd>←</kbd>/<kbd>→</kbd> step · <kbd>↑</kbd>/<kbd>↓</kbd> style · <kbd>w</kbd> wall</div>
+</aside>
+<main id="main"></main>
+</div>
+<script>
+const CLIPS = [["carla_exam", "CARLA exam (your rig, held-out town)"], ["av2_2", "AV2 street 2"], ["av2_1", "AV2 street 1"], ["av2_3", "AV2 street 3"]];
+const NICE = { fog_of_war: "Fog of war", hologram: "Hologram scan", pixel_drip: "Pixel drip / melt", datamosh: "Datamosh", voxel_world: "Voxel world",
+  lidar_points: "Point cloud", ink_honest: "Honest ink", dream_watercolor: "Dream watercolour", night_vision: "Night vision",
+  _render: "Source: geometry render (holes black)", _model: "Source: trained model (run 5)", _gt: "Ground truth (CARLA)" };
+const S = { clip: null, meta: null, style: 0, mode: "focus", i: 0, playing: false, raf: 0, last: 0, imgs: {}, ready: false };
+const cache = {};
+function url(d, i) { return `styles/${S.clip}/${d}/${String(i).padStart(4, "0")}.jpg`; }
+async function preload(dirs) {
+  S.ready = false; const info = document.getElementById("info"); let done = 0, total = dirs.length * S.meta.n;
+  await Promise.all(dirs.map(async (d) => {
+    const key = S.clip + "/" + d; if (cache[key]) { done += S.meta.n; return; }
+    const arr = new Array(S.meta.n);
+    for (let i0 = 0; i0 < S.meta.n; i0 += 16) {
+      await Promise.all(Array.from({ length: Math.min(16, S.meta.n - i0) }, async (_, k) => {
+        const im = new Image(); im.src = url(d, i0 + k); try { await im.decode(); } catch (e) {} arr[i0 + k] = im; done++; }));
+      info.textContent = `loading ${done}/${total}…`;
+    }
+    cache[key] = arr;
+  }));
+  S.ready = true; draw();
+}
+function streams() {
+  const st = S.meta.styles.map((s) => s.id);
+  return S.mode === "wall" ? st : [st[S.style], ...S.meta.refs];
+}
+function layout() {
+  const m = document.getElementById("main"), st = streams(); m.innerHTML = "";
+  const pane = (d, big) => `<div class="pane"><canvas data-d="${d}"></canvas><div class="tag">${NICE[d] || d}</div></div>`;
+  if (S.mode === "wall") {
+    m.innerHTML = `<div class="wall">${["_render", "_model", ...st].map((d) => pane(d)).join("")}</div>`;
+  } else {
+    const s = S.meta.styles[S.style];
+    m.innerHTML = `<div class="focus"><div>${pane(st[0], true)}<div class="desc"><b>${NICE[s.id]}</b> <span class="mute">· applied at: ${s.stage}</span><div style="margin-top:6px">${s.desc}</div></div></div>
+      <div class="refs">${S.meta.refs.map((d) => pane(d)).join("")}</div></div>`;
+  }
+  document.querySelectorAll("#styles button").forEach((b, k) => (b.dataset.on = S.mode === "focus" && k === S.style));
+  preload(S.mode === "wall" ? ["_render", "_model", ...st] : st);
+}
+function draw() {
+  if (!S.ready) return;
+  document.querySelectorAll("canvas[data-d]").forEach((c) => {
+    const arr = cache[S.clip + "/" + c.dataset.d]; if (!arr) return; const im = arr[S.i]; if (!im) return;
+    if (c.width !== im.naturalWidth) { c.width = im.naturalWidth; c.height = im.naturalHeight; }
+    c.getContext("2d").drawImage(im, 0, 0);
+  });
+  document.getElementById("frame").value = S.i; document.getElementById("info").textContent = `frame ${S.i + 1} / ${S.meta.n}`;
+}
+function tick(ts) { if (!S.playing) return; if (ts - S.last >= 1000 / +document.getElementById("fps").value) { S.last = ts; S.i = (S.i + 1) % S.meta.n; draw(); } S.raf = requestAnimationFrame(tick); }
+function play(on) { S.playing = on && S.ready; document.getElementById("play").textContent = S.playing ? "❚❚ pause" : "▶ play"; cancelAnimationFrame(S.raf); if (S.playing) S.raf = requestAnimationFrame(tick); }
+async function openClip(id) {
+  play(false); S.clip = id; S.meta = await (await fetch(`styles/${id}/styles.json`, { cache: "no-store" })).json(); S.i = 0;
+  document.querySelectorAll("#clips button").forEach((b) => (b.dataset.on = b.dataset.c === id));
+  document.getElementById("frame").max = S.meta.n - 1;
+  const box = document.getElementById("styles"); box.innerHTML = "";
+  S.meta.styles.forEach((s, k) => { const b = document.createElement("button"); b.className = "sty"; b.innerHTML = `<b>${NICE[s.id]}</b><span>${s.stage}</span>`;
+    b.onclick = () => { S.style = k; S.mode = "focus"; setMode(); }; box.appendChild(b); });
+  S.style = Math.min(S.style, S.meta.styles.length - 1); layout();
+}
+function setMode() { document.getElementById("mFocus").dataset.on = S.mode === "focus"; document.getElementById("mWall").dataset.on = S.mode === "wall"; layout(); }
+CLIPS.forEach(([id, t]) => { const b = document.createElement("button"); b.textContent = t; b.dataset.c = id; b.onclick = () => openClip(id); document.getElementById("clips").appendChild(b); });
+document.getElementById("mFocus").onclick = () => { S.mode = "focus"; setMode(); };
+document.getElementById("mWall").onclick = () => { S.mode = "wall"; setMode(); };
+document.getElementById("play").onclick = () => play(!S.playing);
+document.getElementById("frame").oninput = (e) => { S.i = +e.target.value; draw(); };
+addEventListener("keydown", (e) => {
+  if (e.code === "Space") { e.preventDefault(); play(!S.playing); }
+  else if (e.key === "ArrowRight") { S.i = Math.min(S.i + 1, S.meta.n - 1); draw(); }
+  else if (e.key === "ArrowLeft") { S.i = Math.max(S.i - 1, 0); draw(); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); S.style = (S.style + (e.key === "ArrowDown" ? 1 : -1) + S.meta.styles.length) % S.meta.styles.length; S.mode = "focus"; setMode(); }
+  else if (e.key === "w") { S.mode = S.mode === "wall" ? "focus" : "wall"; setMode(); }
+});
+openClip(new URLSearchParams(location.search).get("clip") || "carla_exam");
+</script>
+</body>
+</html>
