@@ -50,6 +50,7 @@ ap.add_argument("--pairs_w", type=float, default=1.0); ap.add_argument("--p_temp
                 help="share of samples (that have a _prev) whose holes are pre-filled with the degraded warped previous true frame")
 ap.add_argument("--carla_exam", default=""); ap.add_argument("--carla_exam_rec", default="")
 ap.add_argument("--freeze_decoder_after", type=int, default=0)
+ap.add_argument("--freeze_io", action="store_true", help="freeze the DiT patch embedding (x_embedder) and final (unpatchify) layer")
 ap.add_argument("--workers", type=int, default=6); ap.add_argument("--smoke", type=int, default=0, help="run N steps, report memory, exit")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed)
@@ -116,6 +117,9 @@ dl = iter(torch.utils.data.DataLoader(DS(), batch_size=1, num_workers=a.workers,
 net = Pix2Pix_Turbo(pretrained_path=a.init, timestep=a.timestep, batch_size=1)
 for p_ in net.vae.parameters(): p_.requires_grad_(False)          # TorchScript submodules: set per parameter
 net.vae.eval()
+if a.freeze_io:
+    for n_, p_ in net.unet.named_parameters():
+        if "x_embedder" in n_ or "final_layer" in n_: p_.requires_grad_(False)
 groups = [{"params": [p for p in net.unet.parameters() if p.requires_grad], "lr": a.lr}]
 if a.train_decoder:
     for p_ in net.vae.decoder.parameters(): p_.requires_grad_(True)
